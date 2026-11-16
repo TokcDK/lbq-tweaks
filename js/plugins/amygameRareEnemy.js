@@ -349,6 +349,55 @@
         if (DEBUG_RARE_ENEMY.log) console.log(text);
     }
 
+    // DEBUG - REMOVE BEFORE RELEASE.
+    // Half the effect table changes no base parameter (連撃, 反撃, 会心, 見切り,
+    // 反射, 逆境, 完全防御, the element resistances), so atk..luk staying equal
+    // proves nothing about them. This snapshot reads back what the engine
+    // actually resolves through the trait object, so those effects become
+    // verifiable in the log instead of being taken on trust.
+    var XPARAM_NAMES = ['hit', 'eva', 'cri', 'cev', 'mev', 'mrf', 'cnt', 'hrg', 'mrg', 'trg'];
+    var SPARAM_NAMES = ['tgr', 'grd', 'rec', 'pha', 'mcr', 'tcr', 'pdr', 'mdr', 'fdr', 'exr'];
+
+    function readTraitRates(enemy) {
+        var xparams = [];
+        for (var i = 0; i < XPARAM_NAMES.length; i++) xparams.push(enemy.xparam(i));
+        var sparms = [];
+        for (var j = 0; j < SPARAM_NAMES.length; j++) sparms.push(enemy.sparam(j));
+        var elements = [];
+        for (var k = 1; k < $dataSystem.elements.length; k++) elements.push(enemy.elementRate(k));
+        return { xparams: xparams, sparms: sparms, elements: elements, attacks: enemy.attackTimesAdd() };
+    }
+
+    function formatPercent(value) {
+        return (value * 100).toFixed(1) + '%';
+    }
+
+    // Only the values that moved are printed, so a short line means a single
+    // stat effect and a long one means several landed at once.
+    function formatRateChanges(before, after) {
+        var parts = [];
+        var i;
+        for (i = 0; i < after.xparams.length; i++) {
+            if (before.xparams[i] === after.xparams[i]) continue;
+            parts.push(XPARAM_NAMES[i] + ' ' + formatPercent(before.xparams[i]) +
+                '->' + formatPercent(after.xparams[i]));
+        }
+        for (i = 0; i < after.sparms.length; i++) {
+            if (before.sparms[i] === after.sparms[i]) continue;
+            parts.push(SPARAM_NAMES[i] + ' ' + formatPercent(before.sparms[i]) +
+                '->' + formatPercent(after.sparms[i]));
+        }
+        for (i = 0; i < after.elements.length; i++) {
+            if (before.elements[i] === after.elements[i]) continue;
+            parts.push('el' + (i + 1) + ' ' + formatPercent(before.elements[i]) +
+                '->' + formatPercent(after.elements[i]));
+        }
+        if (before.attacks !== after.attacks) {
+            parts.push('attacks ' + before.attacks + '->' + after.attacks);
+        }
+        return parts.length ? ' | rates ' + parts.join(' ') : '';
+    }
+
     function applyRareEnemyRanks(troop, troopId) {
         if (troopId < FIRST_ELIGIBLE_TROOP_ID || troopId > LAST_ELIGIBLE_TROOP_ID) return;
         var members = troop.members();
@@ -399,6 +448,7 @@
             // before the rank is applied to report the real base value.
             var expBefore = enemy.exp();
             var goldBefore = enemy.gold();
+            var ratesBefore = DEBUG_RARE_ENEMY.log ? readTraitRates(enemy) : null;
             var labels = applyRareEnemyRank(enemy, rank);
             upgraded++;
             // applyRareEnemyRank lowers the rank of an H attack enemy, so the
@@ -415,6 +465,7 @@
                 ' agi ' + paramsBefore[4] + '->' + enemy.agi +
                 ' | exp ' + expBefore + '->' + enemy.exp() +
                 ' gold ' + goldBefore + '->' + enemy.gold() +
+                (ratesBefore ? formatRateChanges(ratesBefore, readTraitRates(enemy)) : '') +
                 ' | name ' + enemy.originalName() +
                 ' | ' + labels.join('+'));
         }
