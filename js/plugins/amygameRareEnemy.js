@@ -14,12 +14,12 @@
  * member already exists there, but Scene_Battle and all Sprite_Enemy objects are
  * created later, so the name and the stats are final before the enemy appears.
  *
- *   Rank  HP    Def    Dmg taken  Exp/Gold  Effects
- *   R     x2    x1.10  x0.95      x1.3      1 R effect
- *   SR    x4    x1.20  x0.88      x1.6      1 SR effect  + 10% chance of one R effect
- *   SSR   x8    x1.35  x0.80      x2.2      1 SSR effect + 10% chance of one effect of every lower rank
- *   UR    x16   x1.55  x0.72      x3.0      ditto
- *   LR    x32   x1.80  x0.65      x4.0      ditto
+ *   Rank  HP    Def     Dmg taken  Exp/Gold  Effects
+ *   R     x2    x1.10   x0.95      x1.3      1 R effect
+ *   SR    x4    x1.20   x0.88      x1.6      1 SR effect  + 10% chance of one R effect
+ *   SSR   x8    x1.35   x0.80      x2.2      1 SSR effect + 10% chance of one effect of every lower rank
+ *   UR    x16   x1.55   x0.72      x3.0      ditto
+ *   LR    x32   x1.80   x0.65      x4.0      ditto
  *
  * Def and the damage-taken multiplier are a guaranteed floor, separate from the
  * random effect: HP alone is not endurance. The damage formula is subtractive
