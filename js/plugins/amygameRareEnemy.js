@@ -1,0 +1,406 @@
+//=============================================================================
+// amygameRareEnemy.js
+//=============================================================================
+/*:
+ * @plugindesc 戦闘開始時に通常エネミーを R/SR/SSR/UR/LR の希少個体へ昇格させます。
+ * @author amyGame
+ *
+ * @help
+ * ============================================================================
+ * Dynamic rare enemies
+ * ============================================================================
+ * A common enemy can be promoted to one of five rarity ranks while the battle is
+ * being built. The roll runs once per enemy inside Game_Troop#setup: every troop
+ * member already exists there, but Scene_Battle and all Sprite_Enemy objects are
+ * created later, so the name and the stats are final before the enemy appears.
+ *
+ *   Rank  HP    Exp/Gold  Effects
+ *   R     x2    x1.3      1 R effect
+ *   SR    x4    x1.6      1 SR effect  + 10% chance of one R effect
+ *   SSR   x8    x2.2      1 SSR effect + 10% chance of one effect of every lower rank
+ *   UR    x16   x3.0      ditto
+ *   LR    x32   x4.0      ditto
+ *
+ * The rank is carried by a synthetic trait object appended in
+ * Game_Enemy#traitObjects, so the HP multiplier and every effect use the same
+ * trait codes the database uses (21 param, 22 xparam, 23 sparam, 11 element
+ * rate, 34 attack times). They therefore stack with states and equipment the
+ * normal way and need no cache invalidation: Game_Enemy#setup already reads mhp
+ * through recoverAll, which is why paramBase must not be patched here.
+ *
+ * Only troops 11..19 (雑魚戦1-10, built by enemy_troopPush) are eligible, so
+ * bosses (troops 21+ / <BossEnemy>) and every event battle stay untouched.
+ * Enemies already flagged rare by the map (var 242 rare pool, spawn slots 7/8)
+ * may still be promoted, at a heavily reduced chance. Enemies that can use the
+ * H attack (skill 893) are capped at SSR, see H_ATTACK_MAX_RANK.
+ *
+ * Load order: after every plugin that aliases the methods used here, i.e. right
+ * before amyGameConflictPatch (which must stay last). Game_Troop#setup is also
+ * aliased by YEP_BattleAICore, EnemyBook, BattleParallelEvent, MessageWindowPopup
+ * and TRP_Particle; Game_Enemy#exp / #gold / #makeDropItems are wrapped by
+ * YEP_EnemyLevels, YEP_OverkillBonus and YEP_ExtraEnemyDrops.
+ */
+(function() {
+    'use strict';
+
+    // Rarity ranks. 1-5 are the normal band, 6-10 are R/SR/SSR/UR/LR - the same
+    // ladder LotteryRearity uses on items, weapons and armors.
+    //
+    // The HP column becomes a trait 21 on parameter 0, so it multiplies whatever
+    // the level formula produced. Game_BattlerBase#paramMax still caps mhp at
+    // 999999, which an x32 rank reaches at a base HP of 31250.
+    var FIRST_RANK = 6;
+    var LAST_RANK = 10;
+    var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
+    var RANK_HP_RATES = { 6: 2, 7: 4, 8: 8, 9: 16, 10: 32 };
+    var RANK_EXP_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
+    var RANK_GOLD_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
+
+    // Must stay identical to RARITY_DRAW_WEIGHTS in amygame.js (index 0 unused).
+    // Ranks 1-5 are the "no upgrade" share, so the per-enemy upgrade chance is
+    // exactly the gacha chance of drawing rank 6 or better: 229/1869 = 12.25%.
+    var RARITY_WEIGHTS = [0, 640, 420, 280, 180, 120, 85, 60, 44, 32, 8];
+
+    // Troops built per battle: 11-19 by enemy_troopPush (雑魚戦1-10). Troop 10 is
+    // the H battle (henemy_troopPush) and 21+ are boss troops, both excluded.
+    var FIRST_ELIGIBLE_TROOP_ID = 11;
+    var LAST_ELIGIBLE_TROOP_ID = 19;
+
+    // Map-authored rare enemies (spawn slots 7/8) may still be promoted, but the
+    // chance is cut this much: they are already the map's rare spawn.
+    //
+    // State 480 「レアエネミー」 is NOT the marker to test: popEnemy_setUp records
+    // it in ENEMY_PRESET_STATES and actor1_setup1 applies it to the actor
+    // representation (var 20), while no enemy carries it in <defaultState>. The
+    // Game_Enemy marker is var 242, the rare pool enemy_troopPush merges into the
+    // normal pool, and it holds exactly the ids of those copies.
+    var RARE_ENEMY_POOL_VARIABLE_ID = 242;
+    var ALREADY_RARE_STATE_ID = 480;
+    var ALREADY_RARE_CHANCE_FACTOR = 0.2;
+
+    // Balance compensation for an over-levelled party: every level of gap adds
+    // 2% to the chance, capped at 3x. The party's own gear pushes it further,
+    // starting above rarity 5 (R) at 5% per rarity point, capped at 2x.
+    var LEVEL_GAP_CHANCE_PER_LEVEL = 0.02;
+    var LEVEL_GAP_CHANCE_MAX = 3.0;
+    var EQUIP_RARITY_BASELINE = 5;
+    var EQUIP_RARITY_CHANCE_PER_POINT = 0.05;
+    var EQUIP_CHANCE_MAX = 2.0;
+
+    // Chance that a rank also rolls one effect of each rank below it.
+    var LOWER_RANK_EFFECT_CHANCE = 0.1;
+
+    // Skill 893 「Ｈ攻撃」 is the zero-damage scene trigger: its own action slot 4
+    // is gated by state 91 「陵辱思考」 and the skill only selects a target with
+    // state 63 + 602, then fires switch 159. An enemy carrying it therefore
+    // repeats a scene instead of dealing damage, so its rank is capped: a x16/x32
+    // HP wall would replay that scene for most of the fight.
+    var H_ATTACK_SKILL_ID = 893;
+    var H_ATTACK_MAX_RANK = 8;
+
+    // XParam / SParam ids of the engine, named for the effect tables below.
+    var XPARAM = { HIT: 0, EVA: 1, CRI: 2, CEV: 3, MEV: 4, MRF: 5, CNT: 6, HRG: 7, MRG: 8, TRG: 9 };
+    var SPARAM = { TGR: 0, GRD: 1, REC: 2, PHA: 3, MCR: 4, TCR: 5, PDR: 6, MDR: 7, FDR: 8, EXR: 9 };
+
+    function paramRate(paramId, rate) {
+        return { code: Game_BattlerBase.TRAIT_PARAM, dataId: paramId, value: rate };
+    }
+    function xparamRate(xparamId, rate) {
+        return { code: Game_BattlerBase.TRAIT_XPARAM, dataId: xparamId, value: rate };
+    }
+    function sparamRate(sparamId, rate) {
+        return { code: Game_BattlerBase.TRAIT_SPARAM, dataId: sparamId, value: rate };
+    }
+    function elementRate(elementId, rate) {
+        return { code: Game_BattlerBase.TRAIT_ELEMENT_RATE, dataId: elementId, value: rate };
+    }
+    function attackTimes(times) {
+        return { code: Game_BattlerBase.TRAIT_ATTACK_TIMES, dataId: 0, value: times };
+    }
+
+    // Distinct random elements, used by the resistance effects. Element 0 is
+    // "-", so the draw starts at 1. A partial Fisher-Yates shuffle is used
+    // instead of "draw until distinct": a retry loop would never terminate if
+    // Math.random ever returned a constant.
+    function randomElementTraits(count, rate) {
+        var ids = [];
+        for (var elementId = 1; elementId < $dataSystem.elements.length; elementId++) {
+            ids.push(elementId);
+        }
+        var traits = [];
+        var take = Math.min(count, ids.length);
+        for (var i = 0; i < take; i++) {
+            var index = i + Math.floor(Math.random() * (ids.length - i));
+            var swapped = ids[i];
+            ids[i] = ids[index];
+            ids[index] = swapped;
+            traits.push(elementRate(ids[i], rate));
+        }
+        return traits;
+    }
+
+    // One effect per rank, picked at random. The values follow the equipment
+    // ladder of this database: code 21 is a multiplier on the base parameter,
+    // 22/23 are additive rates, 11 is a damage-taken multiplier.
+    var RANK_EFFECTS = {
+        6: [
+            function() { return { traits: [paramRate(2, 1.25)] }; },                 // attack
+            function() { return { traits: [paramRate(3, 1.25)] }; },                 // defense
+            function() { return { traits: [paramRate(4, 1.25)] }; },                 // magic
+            function() { return { traits: [paramRate(5, 1.25)] }; },                 // mdef
+            function() { return { traits: [paramRate(6, 1.25)] }; },                 // agility
+            function() { return { traits: [xparamRate(XPARAM.CRI, 0.15)] }; },       // crit
+            function() { return { traits: [xparamRate(XPARAM.EVA, 0.10)] }; },       // evasion
+            function() { return { traits: [xparamRate(XPARAM.HRG, 0.05)] }; }        // hp regen
+        ],
+        7: [
+            function() { return { traits: [paramRate(2, 1.40), xparamRate(XPARAM.CRI, 0.10)] }; },
+            function() { return { traits: [paramRate(3, 1.40), sparamRate(SPARAM.GRD, 0.20)] }; },
+            function() { return { traits: [paramRate(4, 1.40), sparamRate(SPARAM.MCR, 0.20)] }; },
+            function() { return { traits: [paramRate(6, 1.40), xparamRate(XPARAM.EVA, 0.10)] }; },
+            function() { return { traits: [paramRate(5, 1.40), xparamRate(XPARAM.MRG, 0.10)] }; },
+            function() { return { traits: [xparamRate(XPARAM.CNT, 0.20)] }; },       // counter
+            function() { return { traits: randomElementTraits(1, 0.70) }; }          // one element resisted
+        ],
+        8: [
+            function() { return { traits: [paramRate(2, 1.60), paramRate(4, 1.60)] }; },
+            function() { return { traits: [paramRate(3, 1.60), paramRate(5, 1.60), sparamRate(SPARAM.GRD, 0.30)] }; },
+            function() { return { traits: [paramRate(6, 1.60), xparamRate(XPARAM.CRI, 0.20), xparamRate(XPARAM.EVA, 0.15)] }; },
+            function() { return { traits: [xparamRate(XPARAM.MRF, 0.30)] }; },       // magic reflection
+            function() { return { traits: [xparamRate(XPARAM.CNT, 0.30), xparamRate(XPARAM.CEV, 0.30)] }; },
+            function() { return { traits: [xparamRate(XPARAM.HRG, 0.15), xparamRate(XPARAM.MRG, 0.10)] }; },
+            function() { return { traits: randomElementTraits(2, 0.60) }; }
+        ],
+        9: [
+            function() { return { traits: [paramRate(2, 1.80), paramRate(4, 1.80), xparamRate(XPARAM.CRI, 0.25)] }; },
+            function() { return { traits: [paramRate(3, 1.80), paramRate(5, 1.80), sparamRate(SPARAM.PDR, 0.20), sparamRate(SPARAM.MDR, 0.20)] }; },
+            function() { return { traits: [paramRate(6, 1.80), xparamRate(XPARAM.EVA, 0.20), xparamRate(XPARAM.CNT, 0.20)] }; },
+            function() { return { traits: [sparamRate(SPARAM.GRD, 0.30), sparamRate(SPARAM.MCR, 0.30), xparamRate(XPARAM.MEV, 0.30)] }; },
+            function() { return { traits: randomElementTraits(3, 0.50) }; }
+        ],
+        10: [
+            function() { return { traits: [paramRate(2, 2.0), paramRate(3, 2.0), paramRate(4, 2.0), paramRate(5, 2.0), paramRate(6, 2.0)] }; },
+            function() { return { traits: [xparamRate(XPARAM.HRG, 0.30), xparamRate(XPARAM.MRG, 0.30), sparamRate(SPARAM.PDR, 0.30), sparamRate(SPARAM.MDR, 0.30)] }; },
+            function() { return { traits: [attackTimes(1)] }; },                     // one extra hit
+            function() { return { traits: [xparamRate(XPARAM.CEV, 0.50), xparamRate(XPARAM.MEV, 0.50), sparamRate(SPARAM.GRD, 0.50)] }; },
+            function() { return { traits: randomElementTraits(5, 0.50) }; }
+        ]
+    };
+
+    function rankWeightTotal(firstRank, lastRank) {
+        var total = 0;
+        for (var rank = firstRank; rank <= lastRank; rank++) total += RARITY_WEIGHTS[rank];
+        return total;
+    }
+
+    // True for an enemy that came out of one of the map's rare spawn slots.
+    function isAlreadyRareSpawn(enemy) {
+        if (enemy.isStateAffected(ALREADY_RARE_STATE_ID)) return true;
+        var rarePool = $gameVariables.value(RARE_ENEMY_POOL_VARIABLE_ID);
+        if (!rarePool || !rarePool.length) return false;
+        return rarePool.indexOf(enemy.enemyId()) >= 0;
+    }
+
+    // Upgrade chance of one enemy. Rank ratios are untouched: the gap and gear
+    // factors only decide whether the roll happens at all.
+    function rareEnemyChance(enemy, context) {
+        var chance = rankWeightTotal(FIRST_RANK, LAST_RANK) / rankWeightTotal(1, LAST_RANK);
+        var enemyLevel = Number(enemy.level) || 0;
+        if (enemyLevel > 0) {
+            var levelGap = context.partyLevel - enemyLevel;
+            if (levelGap > 0) {
+                chance *= Math.min(LEVEL_GAP_CHANCE_MAX, 1 + levelGap * LEVEL_GAP_CHANCE_PER_LEVEL);
+            }
+        }
+        var equipBonus = (context.averageEquipRarity - EQUIP_RARITY_BASELINE) * EQUIP_RARITY_CHANCE_PER_POINT;
+        if (equipBonus > 0) chance *= Math.min(EQUIP_CHANCE_MAX, 1 + equipBonus);
+        if (isAlreadyRareSpawn(enemy)) chance *= ALREADY_RARE_CHANCE_FACTOR;
+        return Math.min(1, chance);
+    }
+
+    // Same weighted draw as the gacha, restricted to the five rare ranks.
+    function drawRareEnemyRank() {
+        var roll = Math.random() * rankWeightTotal(FIRST_RANK, LAST_RANK);
+        for (var rank = FIRST_RANK; rank <= LAST_RANK; rank++) {
+            roll -= RARITY_WEIGHTS[rank];
+            if (roll < 0) return rank;
+        }
+        return LAST_RANK;
+    }
+
+    function pickRankEffect(rank) {
+        var pool = RANK_EFFECTS[rank];
+        return pool[Math.floor(Math.random() * pool.length)]();
+    }
+
+    // Party level and gear are constant for the whole setup, so they are counted
+    // once per battle instead of once per enemy.
+    function buildRareEnemyContext() {
+        var members = $gameParty.battleMembers();
+        var levelTotal = 0;
+        var equipRarityTotal = 0;
+        var equipCount = 0;
+        for (var i = 0; i < members.length; i++) {
+            var actor = members[i];
+            levelTotal += actor.level;
+            var equips = actor.equips();
+            for (var j = 0; j < equips.length; j++) {
+                var equip = equips[j];
+                if (!equip) continue;
+                var rarity = Number(equip.meta['LotteryRearity']);
+                if (!rarity) continue;
+                equipRarityTotal += rarity;
+                equipCount++;
+            }
+        }
+        return {
+            partyLevel: members.length ? levelTotal / members.length : 0,
+            averageEquipRarity: equipCount ? equipRarityTotal / equipCount : EQUIP_RARITY_BASELINE
+        };
+    }
+
+    function isEligibleEnemy(enemy) {
+        var enemyData = enemy.enemy();
+        if (!enemyData || !enemyData.name) return false;
+        return !enemyData.meta['BossEnemy'];
+    }
+
+    function isHAttackEnemy(enemy) {
+        var actions = enemy.enemy().actions;
+        if (!actions) return false;
+        for (var i = 0; i < actions.length; i++) {
+            if (actions[i].skillId === H_ATTACK_SKILL_ID) return true;
+        }
+        return false;
+    }
+
+    function applyRareEnemyRank(enemy, rank) {
+        if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
+        var traits = [paramRate(0, RANK_HP_RATES[rank])];
+        var own = pickRankEffect(rank);
+        traits = traits.concat(own.traits);
+        for (var lowerRank = FIRST_RANK; lowerRank < rank; lowerRank++) {
+            if (Math.random() >= LOWER_RANK_EFFECT_CHANCE) continue;
+            traits = traits.concat(pickRankEffect(lowerRank).traits);
+        }
+        enemy._rareEnemyRank = rank;
+        enemy._rareEnemyTraits = { traits: traits };
+        // mhp changed, so the full heal Game_Enemy#setup performed has to be
+        // repeated against the new maximum.
+        enemy.refresh();
+        enemy.setHp(enemy.mhp);
+        enemy.setMp(enemy.mmp);
+    }
+
+    function applyRareEnemyRanks(troop, troopId) {
+        if (troopId < FIRST_ELIGIBLE_TROOP_ID || troopId > LAST_ELIGIBLE_TROOP_ID) return;
+        var members = troop.members();
+        if (!members.length) return;
+        var context = buildRareEnemyContext();
+        for (var i = 0; i < members.length; i++) {
+            var enemy = members[i];
+            if (!isEligibleEnemy(enemy)) continue;
+            if (Math.random() >= rareEnemyChance(enemy, context)) continue;
+            applyRareEnemyRank(enemy, drawRareEnemyRank());
+        }
+    }
+
+    // --- bonus drop ----------------------------------------------------------
+    // Rarity -> item ids, built once. Ownership rules are applied per draw
+    // because the party inventory changes while the game runs.
+    var itemIdsByRarity = null;
+
+    function itemIdsOfRarity(rarity) {
+        if (!itemIdsByRarity) {
+            itemIdsByRarity = {};
+            for (var itemId = 1; itemId < $dataItems.length; itemId++) {
+                var item = $dataItems[itemId];
+                if (!item) continue;
+                if (item.meta['GatchaOutOfRange']) continue;
+                // Named itemRarity on purpose: a "var rarity" here would hoist over
+                // the parameter and return the wrong bucket.
+                var itemRarity = Number(item.meta['LotteryRearity']);
+                if (!itemRarity) continue;
+                if (!itemIdsByRarity[itemRarity]) itemIdsByRarity[itemRarity] = [];
+                itemIdsByRarity[itemRarity].push(itemId);
+            }
+        }
+        return itemIdsByRarity[rarity] || [];
+    }
+
+    function isItemAvailable(item) {
+        if (Number(item.meta['Max Item']) === 1) return !$gameParty.hasItem(item);
+        if (item.meta['GatchaHasRange']) return $gameParty.hasItem(item);
+        return true;
+    }
+
+    // The bonus item is drawn one rank below the enemy, so an R enemy hands out a
+    // normal-band item and an LR enemy tops out at UR.
+    function drawRareDropItem(rank) {
+        var maxRarity = rank - 1;
+        if (maxRarity < 1) return null;
+        var roll = Math.random() * rankWeightTotal(1, maxRarity);
+        var rarity = maxRarity;
+        for (var candidate = 1; candidate <= maxRarity; candidate++) {
+            roll -= RARITY_WEIGHTS[candidate];
+            if (roll < 0) {
+                rarity = candidate;
+                break;
+            }
+        }
+        var ids = itemIdsOfRarity(rarity);
+        var available = [];
+        for (var i = 0; i < ids.length; i++) {
+            if (isItemAvailable($dataItems[ids[i]])) available.push(ids[i]);
+        }
+        if (!available.length) return null;
+        return $dataItems[available[Math.floor(Math.random() * available.length)]];
+    }
+
+    // --- hooks ---------------------------------------------------------------
+    var _Game_Troop_setup = Game_Troop.prototype.setup;
+    Game_Troop.prototype.setup = function(troopId) {
+        _Game_Troop_setup.call(this, troopId);
+        applyRareEnemyRanks(this, troopId);
+    };
+
+    var _Game_Enemy_traitObjects = Game_Enemy.prototype.traitObjects;
+    Game_Enemy.prototype.traitObjects = function() {
+        var objects = _Game_Enemy_traitObjects.call(this);
+        if (this._rareEnemyTraits) objects.push(this._rareEnemyTraits);
+        return objects;
+    };
+
+    // originalName is the single source both the emerge message (Game_Troop
+    // #enemyNames) and Game_Enemy#name read, so the prefix shows up everywhere
+    // without touching the database entry.
+    var _Game_Enemy_originalName = Game_Enemy.prototype.originalName;
+    Game_Enemy.prototype.originalName = function() {
+        var name = _Game_Enemy_originalName.call(this);
+        if (!this._rareEnemyRank) return name;
+        return '[' + RANK_KEYS[this._rareEnemyRank] + '] ' + name;
+    };
+
+    var _Game_Enemy_exp = Game_Enemy.prototype.exp;
+    Game_Enemy.prototype.exp = function() {
+        var value = _Game_Enemy_exp.call(this);
+        if (!this._rareEnemyRank) return value;
+        return Math.floor(value * RANK_EXP_RATES[this._rareEnemyRank]);
+    };
+
+    var _Game_Enemy_gold = Game_Enemy.prototype.gold;
+    Game_Enemy.prototype.gold = function() {
+        var value = _Game_Enemy_gold.call(this);
+        if (!this._rareEnemyRank) return value;
+        return Math.floor(value * RANK_GOLD_RATES[this._rareEnemyRank]);
+    };
+
+    var _Game_Enemy_makeDropItems = Game_Enemy.prototype.makeDropItems;
+    Game_Enemy.prototype.makeDropItems = function() {
+        var drops = _Game_Enemy_makeDropItems.call(this);
+        if (!this._rareEnemyRank) return drops;
+        var bonus = drawRareDropItem(this._rareEnemyRank);
+        if (bonus) drops.push(bonus);
+        return drops;
+    };
+})();

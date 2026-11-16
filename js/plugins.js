@@ -443,5 +443,6 @@ var $plugins =
 {"name":"StatusActorLeftRight","status":true,"description":"Lets the Status screen switch party members with Left/Right.","parameters":{}},
 {"name":"EquipActorLeftRight","status":true,"description":"Lets the Equip screen switch party members with Left/Right.","parameters":{}},
 {"name":"ClassActorLeftRight","status":true,"description":"Lets the Job (Class) menu switch party members with Left/Right.","parameters":{}},
+{"name":"amygameRareEnemy","status":true,"description":"Promotes common enemies of troops 11-19 to R/SR/SSR/UR/LR at battle setup: rank HP, one rank effect plus a 10% roll per lower rank, rank exp/gold and one bonus drop. Must load after every plugin that aliases Game_Troop#setup.","parameters":{}},
 {"name":"amyGameConflictPatch","status":true,"description":"Restores behaviour lost when later plugins replace core methods without aliasing. Must stay last.","parameters":{}}
 ];
