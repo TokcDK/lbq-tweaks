@@ -26,7 +26,12 @@
  * ((a.atk*2 - b.def) * level), so def can only be raised until the party's
  * weakest attack stops landing - roughly x1.8 here - and the rest of the
  * reduction has to come from pdr/mdr, which the engine applies after the
- * formula and therefore cannot be inverted into healing.
+ * formula.
+ *
+ * Every skill wraps its formula in Math.max(..., a.mdf / 10), so over-defending
+ * never heals: damage collapses to the attacker's mdf/10 instead. That is why
+ * def has a ceiling here - past it an enemy stops being tough and becomes a
+ * brick (100 damage per hit against 190k HP).
  *
  * The second stat is pdr/mdr rather than mdf on purpose: no damage formula in
  * this project reads b.mdf. Magic defence is b.mat (SkillFormula $attack1
@@ -92,15 +97,14 @@
     // shreds. The damage formula here is subtractive
     // ($attack1: (a.atk*2 - b.def) * level), so raising def by N removes a flat
     // N per hit instead of a share - the gain grows as the party's attack
-    // grows, which is exactly the over-geared case this has to cover. (The
-    // mdf/10 seen in attack_DamageFormula is only the battle log's display
-    // clamp, not part of $attack1.)
+    // grows, which is exactly the over-geared case this has to cover.
     //
     // def is capped by arithmetic, not by taste: a real troop enemy has ~1000
     // def and the party attacks for thousands, so x1.80 already removes 800 per
-    // hit, while going further would let a blended weapon formula (拳, 銃, 弓
-    // mix atk/mdf) land zero or negative damage. The rest of the endurance
-    // therefore comes from pdr/mdr, which the engine applies after the formula.
+    // hit. Past that the damage collapses onto the a.mdf/10 minimum every skill
+    // formula wraps around $attack1, and a x32-HP enemy taking 100 per hit is
+    // not a challenge, just a wait. The rest of the endurance therefore comes
+    // from pdr/mdr, which the engine applies after the formula.
     var FIRST_RANK = 6;
     var LAST_RANK = 10;
     var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
