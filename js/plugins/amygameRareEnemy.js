@@ -54,13 +54,12 @@
     // forceRank: 0 = normal behaviour. 6..10 forces every eligible enemy of an
     //   eligible troop to that rank and ignores the chance roll, so the whole
     //   chain (prefix, HP, effect, exp/gold, drop) can be inspected in game.
-    //   Currently 7 (SR) to exercise the "10% chance of one lower rank effect"
-    //   path, which R never reaches.
+    //   Currently 8 (SSR): x8 HP, x2.2 exp/gold and the longest name prefix.
     // log: one console line per enemy, copyable from the F12 console.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
     // live from the console: AGH_rareEnemyDebug.forceRank = 10
     var DEBUG_RARE_ENEMY = {
-        forceRank: 7,
+        forceRank: 8,
         log: true
     };
 
