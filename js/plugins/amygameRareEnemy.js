@@ -14,12 +14,17 @@
  * member already exists there, but Scene_Battle and all Sprite_Enemy objects are
  * created later, so the name and the stats are final before the enemy appears.
  *
- *   Rank  HP    Exp/Gold  Effects
- *   R     x2    x1.3      1 R effect
- *   SR    x4    x1.6      1 SR effect  + 10% chance of one R effect
- *   SSR   x8    x2.2      1 SSR effect + 10% chance of one effect of every lower rank
- *   UR    x16   x3.0      ditto
- *   LR    x32   x4.0      ditto
+ *   Rank  HP    Def/Mdf  Exp/Gold  Effects
+ *   R     x2    x1.10    x1.3      1 R effect
+ *   SR    x4    x1.20    x1.6      1 SR effect  + 10% chance of one R effect
+ *   SSR   x8    x1.35    x2.2      1 SSR effect + 10% chance of one effect of every lower rank
+ *   UR    x16   x1.55    x3.0      ditto
+ *   LR    x32   x1.80    x4.0      ditto
+ *
+ * Def/Mdf are a guaranteed floor, separate from the random effect, because the
+ * damage formula is subtractive ((a.atk*2 - b.def) * level): a pure HP bag still
+ * dies quickly to an over-geared party, while extra def removes a flat amount
+ * from every hit.
  *
  * The rank is carried by a synthetic trait object appended in
  * Game_Enemy#traitObjects, so the HP multiplier and every effect use the same
@@ -70,14 +75,23 @@
     // Rarity ranks. 1-5 are the normal band, 6-10 are R/SR/SSR/UR/LR - the same
     // ladder LotteryRearity uses on items, weapons and armors.
     //
-    // The HP column becomes a trait 21 on parameter 0, so it multiplies whatever
+    // Every rate becomes a trait 21 on its parameter, so it multiplies whatever
     // the level formula produced. YEP_BaseParamControl raises this project's
     // caps to 9999999 (MHP) and 99999 (the rest), so an x32 rank would only
     // clamp at a base HP of 312500 - far above any current enemy.
+    //
+    // DEF/MDF are a guaranteed floor, not a random effect: without them a rare
+    // enemy is a pure HP bag that the party still shreds. The damage formula
+    // here is subtractive ($attack1: (a.atk*2 - b.def) * level), so raising def
+    // by N removes a flat N per hit instead of a share - the gain grows as the
+    // party's attack grows, which is exactly the over-geared case this has to
+    // cover. It also cannot run away: $attack1 floors damage at a.mdf/10.
     var FIRST_RANK = 6;
     var LAST_RANK = 10;
     var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
     var RANK_HP_RATES = { 6: 2, 7: 4, 8: 8, 9: 16, 10: 32 };
+    var RANK_DEF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
+    var RANK_MDF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
     var RANK_EXP_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
     var RANK_GOLD_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
 
@@ -271,15 +285,26 @@
     }
 
     // Party level and gear are constant for the whole setup, so they are counted
-    // once per battle instead of once per enemy.
+    // once per battle instead of once per enemy. The attack range is only used
+    // by the debug log, where it is the number the DEF floor has to be sized
+    // against: $attack1 computes (a.atk*2 - b.def) * level, so the same def
+    // bonus is worth very different amounts depending on party attack.
     function buildRareEnemyContext() {
         var members = $gameParty.battleMembers();
         var levelTotal = 0;
         var equipRarityTotal = 0;
         var equipCount = 0;
+        var atkMin = Infinity;
+        var atkMax = 0;
+        var matMin = Infinity;
+        var matMax = 0;
         for (var i = 0; i < members.length; i++) {
             var actor = members[i];
             levelTotal += actor.level;
+            if (actor.atk < atkMin) atkMin = actor.atk;
+            if (actor.atk > atkMax) atkMax = actor.atk;
+            if (actor.mat < matMin) matMin = actor.mat;
+            if (actor.mat > matMax) matMax = actor.mat;
             var equips = actor.equips();
             for (var j = 0; j < equips.length; j++) {
                 var equip = equips[j];
@@ -292,7 +317,11 @@
         }
         return {
             partyLevel: members.length ? levelTotal / members.length : 0,
-            averageEquipRarity: equipCount ? equipRarityTotal / equipCount : EQUIP_RARITY_BASELINE
+            averageEquipRarity: equipCount ? equipRarityTotal / equipCount : EQUIP_RARITY_BASELINE,
+            atkMin: members.length ? atkMin : 0,
+            atkMax: atkMax,
+            matMin: members.length ? matMin : 0,
+            matMax: matMax
         };
     }
 
@@ -323,7 +352,11 @@
     // Applies the rank and returns the effect labels (used by the debug log).
     function applyRareEnemyRank(enemy, rank) {
         if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
-        var traits = [paramRate(0, RANK_HP_RATES[rank])];
+        var traits = [
+            paramRate(0, RANK_HP_RATES[rank]),
+            paramRate(3, RANK_DEF_RATES[rank]),
+            paramRate(5, RANK_MDF_RATES[rank])
+        ];
         var labels = [];
         var own = pickRankEffect(rank);
         labels.push(own.label);
@@ -408,6 +441,8 @@
             ' members ' + members.length +
             ' | party lv ' + context.partyLevel.toFixed(1) +
             ' | equip rarity ' + context.averageEquipRarity.toFixed(1) +
+            ' | party atk ' + context.atkMin + '-' + context.atkMax +
+            ' mat ' + context.matMin + '-' + context.matMax +
             (forced ? ' | FORCED rank ' + RANK_KEYS[forced] : ''));
         var upgraded = 0;
         var reserves = 0;
