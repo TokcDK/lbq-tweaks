@@ -57,12 +57,13 @@
     // forceRank: 0 = normal behaviour. 6..10 forces every eligible enemy of an
     //   eligible troop to that rank and ignores the chance roll, so the whole
     //   chain (prefix, HP, effect, exp/gold, drop) can be inspected in game.
-    //   Currently 9 (UR): x16 HP, x3.0 exp/gold, up to four stacked effects.
+    //   Currently 10 (LR): the top rank, x32 HP, x4.0 exp/gold, up to five
+    //   stacked effects and rarity 9 bonus drops.
     // log: one console line per enemy, copyable from the F12 console.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
     // live from the console: AGH_rareEnemyDebug.forceRank = 10
     var DEBUG_RARE_ENEMY = {
-        forceRank: 9,
+        forceRank: 10,
         log: true
     };
 
