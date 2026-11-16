@@ -31,8 +31,11 @@
  * Only troops 11..19 (雑魚戦1-10, built by enemy_troopPush) are eligible, so
  * bosses (troops 21+ / <BossEnemy>) and every event battle stay untouched.
  * Enemies already flagged rare by the map (var 242 rare pool, spawn slots 7/8)
- * may still be promoted, at a heavily reduced chance. Enemies that can use the
- * H attack (skill 893) are capped at SSR, see H_ATTACK_MAX_RANK.
+ * may still be promoted, at a heavily reduced chance. Enemies the map flagged as
+ * H attackers - name matched against state 91 「陵辱思考」's
+ * <NameCondiAddState:エロ,Ｈ>, the same rule the engine uses - are capped at SSR,
+ * see H_ATTACK_MAX_RANK. The action list cannot be used for this: every enemy
+ * carries skill 893 in the shared action template.
  *
  * The last member of a generated troop is a hidden reserve slot that only the
  * reinforcement skill reveals (isSpareSpawnHidden). Hidden battlers are neither
@@ -116,7 +119,12 @@
     // state 63 + 602, then fires switch 159. An enemy carrying it therefore
     // repeats a scene instead of dealing damage, so its rank is capped: a x16/x32
     // HP wall would replay that scene for most of the fight.
-    var H_ATTACK_SKILL_ID = 893;
+    //
+    // The skill id itself is NOT the marker - every enemy carries the shared
+    // action template 901,901,901,892,893, so testing it caps the whole game at
+    // SSR. The marker is state 91, which the map attaches per enemy by name
+    // through <NameCondiAddState:エロ,Ｈ> (see appendEnemyNameConditionStates).
+    var H_ATTACK_GATE_STATE_ID = 91;
     var H_ATTACK_MAX_RANK = 8;
 
     // XParam / SParam ids of the engine, named for the effect tables below.
@@ -293,11 +301,20 @@
         return !enemyData.meta['BossEnemy'];
     }
 
+    // True only for an enemy the map actually flagged as an H attacker. The
+    // action list is useless here (see H_ATTACK_SKILL_ID), so this repeats the
+    // rule the engine uses: state 91's <NameCondiAddState> patterns matched
+    // against the enemy name the map assigned.
     function isHAttackEnemy(enemy) {
-        var actions = enemy.enemy().actions;
-        if (!actions) return false;
-        for (var i = 0; i < actions.length; i++) {
-            if (actions[i].skillId === H_ATTACK_SKILL_ID) return true;
+        if (enemy.isStateAffected(H_ATTACK_GATE_STATE_ID)) return true;
+        var gate = $dataStates[H_ATTACK_GATE_STATE_ID];
+        if (!gate || !gate.meta) return false;
+        var patterns = gate.meta['NameCondiAddState'];
+        if (!patterns) return false;
+        var name = enemy.enemy().name;
+        patterns = String(patterns).split(',');
+        for (var i = 0; i < patterns.length; i++) {
+            if (name.match(patterns[i])) return true;
         }
         return false;
     }
