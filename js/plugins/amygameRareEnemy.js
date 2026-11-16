@@ -54,12 +54,12 @@
     // forceRank: 0 = normal behaviour. 6..10 forces every eligible enemy of an
     //   eligible troop to that rank and ignores the chance roll, so the whole
     //   chain (prefix, HP, effect, exp/gold, drop) can be inspected in game.
-    //   Currently 8 (SSR): x8 HP, x2.2 exp/gold and the longest name prefix.
+    //   Currently 9 (UR): x16 HP, x3.0 exp/gold, up to four stacked effects.
     // log: one console line per enemy, copyable from the F12 console.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
     // live from the console: AGH_rareEnemyDebug.forceRank = 10
     var DEBUG_RARE_ENEMY = {
-        forceRank: 8,
+        forceRank: 9,
         log: true
     };
 
@@ -67,8 +67,9 @@
     // ladder LotteryRearity uses on items, weapons and armors.
     //
     // The HP column becomes a trait 21 on parameter 0, so it multiplies whatever
-    // the level formula produced. Game_BattlerBase#paramMax still caps mhp at
-    // 999999, which an x32 rank reaches at a base HP of 31250.
+    // the level formula produced. YEP_BaseParamControl raises this project's
+    // caps to 9999999 (MHP) and 99999 (the rest), so an x32 rank would only
+    // clamp at a base HP of 312500 - far above any current enemy.
     var FIRST_RANK = 6;
     var LAST_RANK = 10;
     var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
