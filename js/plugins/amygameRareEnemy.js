@@ -34,6 +34,11 @@
  * may still be promoted, at a heavily reduced chance. Enemies that can use the
  * H attack (skill 893) are capped at SSR, see H_ATTACK_MAX_RANK.
  *
+ * The last member of a generated troop is a hidden reserve slot that only the
+ * reinforcement skill reveals (isSpareSpawnHidden). Hidden battlers are neither
+ * alive nor dead, so they are never promoted: they would never reach the reward
+ * pass and their bonus drop could not be collected.
+ *
  * Load order: after every plugin that aliases the methods used here, i.e. right
  * before amyGameConflictPatch (which must stay last). Game_Troop#setup is also
  * aliased by YEP_BattleAICore, EnemyBook, BattleParallelEvent, MessageWindowPopup
@@ -157,6 +162,12 @@
     // ladder of this database: code 21 is a multiplier on the base parameter,
     // 22/23 are additive rates, 11 is a damage-taken multiplier. The label is
     // only used by the debug log.
+    //
+    // Sign convention, taken from Armors/Weapons: sparam 6/7 (pdr/mdr, applied
+    // by YEP_DamageCore) and sparam 4 (mcr) are MULTIPLIERS on damage taken and
+    // MP spent, so 0.8 means 20% less. A value above 1 would weaken the enemy.
+    // sparam 1 (grd) is not used: Game_Action#applyGuard only reads it while the
+    // battler guards, and an enemy never does, so it would be a dead trait.
     var RANK_EFFECTS = {
         6: [
             function() { return { label: '剛力', traits: [paramRate(2, 1.25)] }; },
@@ -170,8 +181,8 @@
         ],
         7: [
             function() { return { label: '強撃', traits: [paramRate(2, 1.40), xparamRate(XPARAM.CRI, 0.10)] }; },
-            function() { return { label: '鉄壁', traits: [paramRate(3, 1.40), sparamRate(SPARAM.GRD, 0.20)] }; },
-            function() { return { label: '魔導', traits: [paramRate(4, 1.40), sparamRate(SPARAM.MCR, 0.20)] }; },
+            function() { return { label: '鉄壁', traits: [paramRate(3, 1.40), sparamRate(SPARAM.PDR, 0.9)] }; },
+            function() { return { label: '魔導', traits: [paramRate(4, 1.40), xparamRate(XPARAM.MRG, 0.10)] }; },
             function() { return { label: '疾風', traits: [paramRate(6, 1.40), xparamRate(XPARAM.EVA, 0.10)] }; },
             function() { return { label: '祈り', traits: [paramRate(5, 1.40), xparamRate(XPARAM.MRG, 0.10)] }; },
             function() { return { label: '反撃', traits: [xparamRate(XPARAM.CNT, 0.20)] }; },
@@ -179,7 +190,7 @@
         ],
         8: [
             function() { return { label: '暴君', traits: [paramRate(2, 1.60), paramRate(4, 1.60)] }; },
-            function() { return { label: '要塞', traits: [paramRate(3, 1.60), paramRate(5, 1.60), sparamRate(SPARAM.GRD, 0.30)] }; },
+            function() { return { label: '要塞', traits: [paramRate(3, 1.60), paramRate(5, 1.60), sparamRate(SPARAM.PDR, 0.9), sparamRate(SPARAM.MDR, 0.9)] }; },
             function() { return { label: '迅雷', traits: [paramRate(6, 1.60), xparamRate(XPARAM.CRI, 0.20), xparamRate(XPARAM.EVA, 0.15)] }; },
             function() { return { label: '反射', traits: [xparamRate(XPARAM.MRF, 0.30)] }; },
             function() { return { label: '逆境', traits: [xparamRate(XPARAM.CNT, 0.30), xparamRate(XPARAM.CEV, 0.30)] }; },
@@ -188,16 +199,16 @@
         ],
         9: [
             function() { return { label: '覇王', traits: [paramRate(2, 1.80), paramRate(4, 1.80), xparamRate(XPARAM.CRI, 0.25)] }; },
-            function() { return { label: '不落', traits: [paramRate(3, 1.80), paramRate(5, 1.80), sparamRate(SPARAM.PDR, 0.20), sparamRate(SPARAM.MDR, 0.20)] }; },
+            function() { return { label: '不落', traits: [paramRate(3, 1.80), paramRate(5, 1.80), sparamRate(SPARAM.PDR, 0.8), sparamRate(SPARAM.MDR, 0.8)] }; },
             function() { return { label: '神速', traits: [paramRate(6, 1.80), xparamRate(XPARAM.EVA, 0.20), xparamRate(XPARAM.CNT, 0.20)] }; },
-            function() { return { label: '万全', traits: [sparamRate(SPARAM.GRD, 0.30), sparamRate(SPARAM.MCR, 0.30), xparamRate(XPARAM.MEV, 0.30)] }; },
+            function() { return { label: '万全', traits: [sparamRate(SPARAM.PDR, 0.85), sparamRate(SPARAM.MDR, 0.85), xparamRate(XPARAM.MEV, 0.30)] }; },
             function() { return { label: '三属性耐性', traits: randomElementTraits(3, 0.50) }; }
         ],
         10: [
             function() { return { label: '絶対者', traits: [paramRate(2, 2.0), paramRate(3, 2.0), paramRate(4, 2.0), paramRate(5, 2.0), paramRate(6, 2.0)] }; },
-            function() { return { label: '不滅', traits: [xparamRate(XPARAM.HRG, 0.30), xparamRate(XPARAM.MRG, 0.30), sparamRate(SPARAM.PDR, 0.30), sparamRate(SPARAM.MDR, 0.30)] }; },
+            function() { return { label: '不滅', traits: [xparamRate(XPARAM.HRG, 0.30), xparamRate(XPARAM.MRG, 0.30), sparamRate(SPARAM.PDR, 0.7), sparamRate(SPARAM.MDR, 0.7)] }; },
             function() { return { label: '連撃', traits: [attackTimes(1)] }; },
-            function() { return { label: '完全防御', traits: [xparamRate(XPARAM.CEV, 0.50), xparamRate(XPARAM.MEV, 0.50), sparamRate(SPARAM.GRD, 0.50)] }; },
+            function() { return { label: '完全防御', traits: [xparamRate(XPARAM.CEV, 0.50), xparamRate(XPARAM.MEV, 0.50), sparamRate(SPARAM.PDR, 0.8), sparamRate(SPARAM.MDR, 0.8)] }; },
             function() { return { label: '五属性耐性', traits: randomElementTraits(5, 0.50) }; }
         ]
     };
@@ -330,8 +341,18 @@
             ' | equip rarity ' + context.averageEquipRarity.toFixed(1) +
             (forced ? ' | FORCED rank ' + RANK_KEYS[forced] : ''));
         var upgraded = 0;
+        var reserves = 0;
         for (var i = 0; i < members.length; i++) {
             var enemy = members[i];
+            // The last member of a generated troop is a hidden reserve slot
+            // (isSpareSpawnHidden) that only the reinforcement skill reveals. A
+            // hidden battler is neither alive nor dead, so it never reaches
+            // Game_Troop#makeDropItems and its bonus drop could never be
+            // collected - the spare slot stays normal.
+            if (enemy.isHidden()) {
+                reserves++;
+                continue;
+            }
             if (!isEligibleEnemy(enemy)) {
                 debugLog('[rareEnemy]   #' + (i + 1) + ' id' + enemy.enemyId() +
                     ' skipped: ineligible (no name / <BossEnemy>)');
@@ -351,19 +372,35 @@
                 continue;
             }
             var hpBefore = enemy.mhp;
-            var atkBefore = enemy.atk;
+            var paramsBefore = [
+                enemy.atk, enemy.def, enemy.mat, enemy.mdf, enemy.agi
+            ];
+            // exp()/gold() are multiplied by the rank, so they have to be read
+            // before the rank is applied to report the real base value.
+            var expBefore = enemy.exp();
+            var goldBefore = enemy.gold();
             var labels = applyRareEnemyRank(enemy, rank);
             upgraded++;
+            // applyRareEnemyRank lowers the rank of an H attack enemy, so the
+            // applied rank is the one to report, not the drawn one.
+            var appliedRank = enemy._rareEnemyRank;
             debugLog('[rareEnemy]   ' + base + (forced ? ' FORCED' : '') +
-                ' -> ' + RANK_KEYS[rank] +
+                ' -> ' + RANK_KEYS[appliedRank] +
+                (appliedRank !== rank ? ' (capped from ' + RANK_KEYS[rank] + ')' : '') +
                 ' | hp ' + hpBefore + '->' + enemy.mhp +
-                ' atk ' + atkBefore + '->' + enemy.atk +
-                ' | exp ' + enemy.exp() + ' gold ' + enemy.gold() +
+                ' | atk ' + paramsBefore[0] + '->' + enemy.atk +
+                ' def ' + paramsBefore[1] + '->' + enemy.def +
+                ' mat ' + paramsBefore[2] + '->' + enemy.mat +
+                ' mdf ' + paramsBefore[3] + '->' + enemy.mdf +
+                ' agi ' + paramsBefore[4] + '->' + enemy.agi +
+                ' | exp ' + expBefore + '->' + enemy.exp() +
+                ' gold ' + goldBefore + '->' + enemy.gold() +
                 ' | name ' + enemy.originalName() +
                 ' | ' + labels.join('+'));
         }
         if (upgraded) {
-            debugLog('[rareEnemy] troop ' + troopId + ': ' + upgraded + '/' + members.length + ' upgraded');
+            debugLog('[rareEnemy] troop ' + troopId + ': ' + upgraded + '/' + members.length +
+                ' upgraded' + (reserves ? ' (' + reserves + ' reserve slot skipped)' : ''));
         }
     }
 
@@ -397,7 +434,8 @@
     }
 
     // The bonus item is drawn one rank below the enemy, so an R enemy hands out a
-    // normal-band item and an LR enemy tops out at UR.
+    // normal-band item and an LR enemy tops out at UR. Returns null when the pool
+    // is empty; the caller logs the outcome.
     function drawRareDropItem(rank) {
         var maxRarity = rank - 1;
         if (maxRarity < 1) return null;
@@ -415,13 +453,8 @@
         for (var i = 0; i < ids.length; i++) {
             if (isItemAvailable($dataItems[ids[i]])) available.push(ids[i]);
         }
-        if (!available.length) {
-            debugLog('[rareEnemy]   bonus drop: none (no rarity ' + rarity + ' item available)');
-            return null;
-        }
-        var item = $dataItems[available[Math.floor(Math.random() * available.length)]];
-        debugLog('[rareEnemy]   bonus drop: ' + item.name + ' (rarity ' + rarity + ')');
-        return item;
+        if (!available.length) return null;
+        return $dataItems[available[Math.floor(Math.random() * available.length)]];
     }
 
     // --- hooks ---------------------------------------------------------------
@@ -467,7 +500,31 @@
         var drops = _Game_Enemy_makeDropItems.call(this);
         if (!this._rareEnemyRank) return drops;
         var bonus = drawRareDropItem(this._rareEnemyRank);
+        debugLog('[rareEnemy]   drop for id' + this.enemyId() + ' "' + this.originalName() + '": ' +
+            (bonus ? bonus.name + ' (rarity ' + bonus.meta['LotteryRearity'] + ')' : 'none'));
         if (bonus) drops.push(bonus);
+        return drops;
+    };
+
+    // The reward pass only walks deadMembers(), so a rare enemy that never reached
+    // isDead() silently gives no bonus drop. This logs the count the pass actually
+    // sees, which is the only way to tell a missing roll from a missing member.
+    var _Game_Troop_makeDropItems = Game_Troop.prototype.makeDropItems;
+    Game_Troop.prototype.makeDropItems = function() {
+        var rareAlive = 0;
+        var rareDead = 0;
+        var members = this.members();
+        for (var i = 0; i < members.length; i++) {
+            if (!members[i]._rareEnemyRank) continue;
+            if (members[i].isDead()) rareDead++;
+            else rareAlive++;
+        }
+        var drops = _Game_Troop_makeDropItems.call(this);
+        if (rareAlive || rareDead) {
+            debugLog('[rareEnemy] reward pass: rare dead ' + rareDead +
+                ', rare not dead ' + rareAlive +
+                ', drop list ' + drops.length);
+        }
         return drops;
     };
 
