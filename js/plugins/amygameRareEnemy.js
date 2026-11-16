@@ -43,6 +43,20 @@
 (function() {
     'use strict';
 
+    // =========================================================================
+    // DEBUG - REMOVE BEFORE RELEASE
+    // =========================================================================
+    // forceRank: 0 = normal behaviour. 6..10 forces every eligible enemy of an
+    //   eligible troop to that rank and ignores the chance roll, so the whole
+    //   chain (prefix, HP, effect, exp/gold, drop) can be inspected in game.
+    // log: one console line per enemy, copyable from the F12 console.
+    // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
+    // live from the console: AGH_rareEnemyDebug.forceRank = 10
+    var DEBUG_RARE_ENEMY = {
+        forceRank: 6,
+        log: true
+    };
+
     // Rarity ranks. 1-5 are the normal band, 6-10 are R/SR/SSR/UR/LR - the same
     // ladder LotteryRearity uses on items, weapons and armors.
     //
@@ -141,49 +155,50 @@
 
     // One effect per rank, picked at random. The values follow the equipment
     // ladder of this database: code 21 is a multiplier on the base parameter,
-    // 22/23 are additive rates, 11 is a damage-taken multiplier.
+    // 22/23 are additive rates, 11 is a damage-taken multiplier. The label is
+    // only used by the debug log.
     var RANK_EFFECTS = {
         6: [
-            function() { return { traits: [paramRate(2, 1.25)] }; },                 // attack
-            function() { return { traits: [paramRate(3, 1.25)] }; },                 // defense
-            function() { return { traits: [paramRate(4, 1.25)] }; },                 // magic
-            function() { return { traits: [paramRate(5, 1.25)] }; },                 // mdef
-            function() { return { traits: [paramRate(6, 1.25)] }; },                 // agility
-            function() { return { traits: [xparamRate(XPARAM.CRI, 0.15)] }; },       // crit
-            function() { return { traits: [xparamRate(XPARAM.EVA, 0.10)] }; },       // evasion
-            function() { return { traits: [xparamRate(XPARAM.HRG, 0.05)] }; }        // hp regen
+            function() { return { label: '剛力', traits: [paramRate(2, 1.25)] }; },
+            function() { return { label: '堅牢', traits: [paramRate(3, 1.25)] }; },
+            function() { return { label: '魔力', traits: [paramRate(4, 1.25)] }; },
+            function() { return { label: '加護', traits: [paramRate(5, 1.25)] }; },
+            function() { return { label: '俊足', traits: [paramRate(6, 1.25)] }; },
+            function() { return { label: '会心', traits: [xparamRate(XPARAM.CRI, 0.15)] }; },
+            function() { return { label: '見切り', traits: [xparamRate(XPARAM.EVA, 0.10)] }; },
+            function() { return { label: '生命', traits: [xparamRate(XPARAM.HRG, 0.05)] }; }
         ],
         7: [
-            function() { return { traits: [paramRate(2, 1.40), xparamRate(XPARAM.CRI, 0.10)] }; },
-            function() { return { traits: [paramRate(3, 1.40), sparamRate(SPARAM.GRD, 0.20)] }; },
-            function() { return { traits: [paramRate(4, 1.40), sparamRate(SPARAM.MCR, 0.20)] }; },
-            function() { return { traits: [paramRate(6, 1.40), xparamRate(XPARAM.EVA, 0.10)] }; },
-            function() { return { traits: [paramRate(5, 1.40), xparamRate(XPARAM.MRG, 0.10)] }; },
-            function() { return { traits: [xparamRate(XPARAM.CNT, 0.20)] }; },       // counter
-            function() { return { traits: randomElementTraits(1, 0.70) }; }          // one element resisted
+            function() { return { label: '強撃', traits: [paramRate(2, 1.40), xparamRate(XPARAM.CRI, 0.10)] }; },
+            function() { return { label: '鉄壁', traits: [paramRate(3, 1.40), sparamRate(SPARAM.GRD, 0.20)] }; },
+            function() { return { label: '魔導', traits: [paramRate(4, 1.40), sparamRate(SPARAM.MCR, 0.20)] }; },
+            function() { return { label: '疾風', traits: [paramRate(6, 1.40), xparamRate(XPARAM.EVA, 0.10)] }; },
+            function() { return { label: '祈り', traits: [paramRate(5, 1.40), xparamRate(XPARAM.MRG, 0.10)] }; },
+            function() { return { label: '反撃', traits: [xparamRate(XPARAM.CNT, 0.20)] }; },
+            function() { return { label: '属性耐性', traits: randomElementTraits(1, 0.70) }; }
         ],
         8: [
-            function() { return { traits: [paramRate(2, 1.60), paramRate(4, 1.60)] }; },
-            function() { return { traits: [paramRate(3, 1.60), paramRate(5, 1.60), sparamRate(SPARAM.GRD, 0.30)] }; },
-            function() { return { traits: [paramRate(6, 1.60), xparamRate(XPARAM.CRI, 0.20), xparamRate(XPARAM.EVA, 0.15)] }; },
-            function() { return { traits: [xparamRate(XPARAM.MRF, 0.30)] }; },       // magic reflection
-            function() { return { traits: [xparamRate(XPARAM.CNT, 0.30), xparamRate(XPARAM.CEV, 0.30)] }; },
-            function() { return { traits: [xparamRate(XPARAM.HRG, 0.15), xparamRate(XPARAM.MRG, 0.10)] }; },
-            function() { return { traits: randomElementTraits(2, 0.60) }; }
+            function() { return { label: '暴君', traits: [paramRate(2, 1.60), paramRate(4, 1.60)] }; },
+            function() { return { label: '要塞', traits: [paramRate(3, 1.60), paramRate(5, 1.60), sparamRate(SPARAM.GRD, 0.30)] }; },
+            function() { return { label: '迅雷', traits: [paramRate(6, 1.60), xparamRate(XPARAM.CRI, 0.20), xparamRate(XPARAM.EVA, 0.15)] }; },
+            function() { return { label: '反射', traits: [xparamRate(XPARAM.MRF, 0.30)] }; },
+            function() { return { label: '逆境', traits: [xparamRate(XPARAM.CNT, 0.30), xparamRate(XPARAM.CEV, 0.30)] }; },
+            function() { return { label: '再生', traits: [xparamRate(XPARAM.HRG, 0.15), xparamRate(XPARAM.MRG, 0.10)] }; },
+            function() { return { label: '二属性耐性', traits: randomElementTraits(2, 0.60) }; }
         ],
         9: [
-            function() { return { traits: [paramRate(2, 1.80), paramRate(4, 1.80), xparamRate(XPARAM.CRI, 0.25)] }; },
-            function() { return { traits: [paramRate(3, 1.80), paramRate(5, 1.80), sparamRate(SPARAM.PDR, 0.20), sparamRate(SPARAM.MDR, 0.20)] }; },
-            function() { return { traits: [paramRate(6, 1.80), xparamRate(XPARAM.EVA, 0.20), xparamRate(XPARAM.CNT, 0.20)] }; },
-            function() { return { traits: [sparamRate(SPARAM.GRD, 0.30), sparamRate(SPARAM.MCR, 0.30), xparamRate(XPARAM.MEV, 0.30)] }; },
-            function() { return { traits: randomElementTraits(3, 0.50) }; }
+            function() { return { label: '覇王', traits: [paramRate(2, 1.80), paramRate(4, 1.80), xparamRate(XPARAM.CRI, 0.25)] }; },
+            function() { return { label: '不落', traits: [paramRate(3, 1.80), paramRate(5, 1.80), sparamRate(SPARAM.PDR, 0.20), sparamRate(SPARAM.MDR, 0.20)] }; },
+            function() { return { label: '神速', traits: [paramRate(6, 1.80), xparamRate(XPARAM.EVA, 0.20), xparamRate(XPARAM.CNT, 0.20)] }; },
+            function() { return { label: '万全', traits: [sparamRate(SPARAM.GRD, 0.30), sparamRate(SPARAM.MCR, 0.30), xparamRate(XPARAM.MEV, 0.30)] }; },
+            function() { return { label: '三属性耐性', traits: randomElementTraits(3, 0.50) }; }
         ],
         10: [
-            function() { return { traits: [paramRate(2, 2.0), paramRate(3, 2.0), paramRate(4, 2.0), paramRate(5, 2.0), paramRate(6, 2.0)] }; },
-            function() { return { traits: [xparamRate(XPARAM.HRG, 0.30), xparamRate(XPARAM.MRG, 0.30), sparamRate(SPARAM.PDR, 0.30), sparamRate(SPARAM.MDR, 0.30)] }; },
-            function() { return { traits: [attackTimes(1)] }; },                     // one extra hit
-            function() { return { traits: [xparamRate(XPARAM.CEV, 0.50), xparamRate(XPARAM.MEV, 0.50), sparamRate(SPARAM.GRD, 0.50)] }; },
-            function() { return { traits: randomElementTraits(5, 0.50) }; }
+            function() { return { label: '絶対者', traits: [paramRate(2, 2.0), paramRate(3, 2.0), paramRate(4, 2.0), paramRate(5, 2.0), paramRate(6, 2.0)] }; },
+            function() { return { label: '不滅', traits: [xparamRate(XPARAM.HRG, 0.30), xparamRate(XPARAM.MRG, 0.30), sparamRate(SPARAM.PDR, 0.30), sparamRate(SPARAM.MDR, 0.30)] }; },
+            function() { return { label: '連撃', traits: [attackTimes(1)] }; },
+            function() { return { label: '完全防御', traits: [xparamRate(XPARAM.CEV, 0.50), xparamRate(XPARAM.MEV, 0.50), sparamRate(SPARAM.GRD, 0.50)] }; },
+            function() { return { label: '五属性耐性', traits: randomElementTraits(5, 0.50) }; }
         ]
     };
 
@@ -274,22 +289,33 @@
         return false;
     }
 
+    // Applies the rank and returns the effect labels (used by the debug log).
     function applyRareEnemyRank(enemy, rank) {
         if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
         var traits = [paramRate(0, RANK_HP_RATES[rank])];
+        var labels = [];
         var own = pickRankEffect(rank);
+        labels.push(own.label);
         traits = traits.concat(own.traits);
         for (var lowerRank = FIRST_RANK; lowerRank < rank; lowerRank++) {
             if (Math.random() >= LOWER_RANK_EFFECT_CHANCE) continue;
-            traits = traits.concat(pickRankEffect(lowerRank).traits);
+            var extra = pickRankEffect(lowerRank);
+            labels.push(extra.label);
+            traits = traits.concat(extra.traits);
         }
         enemy._rareEnemyRank = rank;
         enemy._rareEnemyTraits = { traits: traits };
+        enemy._rareEnemyEffectLabels = labels;
         // mhp changed, so the full heal Game_Enemy#setup performed has to be
         // repeated against the new maximum.
         enemy.refresh();
         enemy.setHp(enemy.mhp);
         enemy.setMp(enemy.mmp);
+        return labels;
+    }
+
+    function debugLog(text) {
+        if (DEBUG_RARE_ENEMY.log) console.log(text);
     }
 
     function applyRareEnemyRanks(troop, troopId) {
@@ -297,11 +323,47 @@
         var members = troop.members();
         if (!members.length) return;
         var context = buildRareEnemyContext();
+        var forced = Number(DEBUG_RARE_ENEMY.forceRank) || 0;
+        debugLog('[rareEnemy] troop ' + troopId + ' "' + troop.troop().name + '"' +
+            ' members ' + members.length +
+            ' | party lv ' + context.partyLevel.toFixed(1) +
+            ' | equip rarity ' + context.averageEquipRarity.toFixed(1) +
+            (forced ? ' | FORCED rank ' + RANK_KEYS[forced] : ''));
+        var upgraded = 0;
         for (var i = 0; i < members.length; i++) {
             var enemy = members[i];
-            if (!isEligibleEnemy(enemy)) continue;
-            if (Math.random() >= rareEnemyChance(enemy, context)) continue;
-            applyRareEnemyRank(enemy, drawRareEnemyRank());
+            if (!isEligibleEnemy(enemy)) {
+                debugLog('[rareEnemy]   #' + (i + 1) + ' id' + enemy.enemyId() +
+                    ' skipped: ineligible (no name / <BossEnemy>)');
+                continue;
+            }
+            var chance = rareEnemyChance(enemy, context);
+            var roll = Math.random();
+            var rank = roll < chance ? drawRareEnemyRank() : 0;
+            if (forced) rank = forced;
+            var base = '#' + (i + 1) + ' id' + enemy.enemyId() +
+                ' "' + enemy.originalName() + '"' +
+                ' lv' + enemy.level +
+                ' chance ' + (chance * 100).toFixed(1) + '%' +
+                ' roll ' + roll.toFixed(3);
+            if (!rank) {
+                debugLog('[rareEnemy]   ' + base + ' -> none');
+                continue;
+            }
+            var hpBefore = enemy.mhp;
+            var atkBefore = enemy.atk;
+            var labels = applyRareEnemyRank(enemy, rank);
+            upgraded++;
+            debugLog('[rareEnemy]   ' + base + (forced ? ' FORCED' : '') +
+                ' -> ' + RANK_KEYS[rank] +
+                ' | hp ' + hpBefore + '->' + enemy.mhp +
+                ' atk ' + atkBefore + '->' + enemy.atk +
+                ' | exp ' + enemy.exp() + ' gold ' + enemy.gold() +
+                ' | name ' + enemy.originalName() +
+                ' | ' + labels.join('+'));
+        }
+        if (upgraded) {
+            debugLog('[rareEnemy] troop ' + troopId + ': ' + upgraded + '/' + members.length + ' upgraded');
         }
     }
 
@@ -353,8 +415,13 @@
         for (var i = 0; i < ids.length; i++) {
             if (isItemAvailable($dataItems[ids[i]])) available.push(ids[i]);
         }
-        if (!available.length) return null;
-        return $dataItems[available[Math.floor(Math.random() * available.length)]];
+        if (!available.length) {
+            debugLog('[rareEnemy]   bonus drop: none (no rarity ' + rarity + ' item available)');
+            return null;
+        }
+        var item = $dataItems[available[Math.floor(Math.random() * available.length)]];
+        debugLog('[rareEnemy]   bonus drop: ' + item.name + ' (rarity ' + rarity + ')');
+        return item;
     }
 
     // --- hooks ---------------------------------------------------------------
@@ -403,4 +470,15 @@
         if (bonus) drops.push(bonus);
         return drops;
     };
+
+    // DEBUG - REMOVE BEFORE RELEASE. Live handle so the forced rank and the log
+    // can be changed from the F12 console without editing the file:
+    //   AGH_rareEnemyDebug.forceRank = 0   // back to the real 12.25% roll
+    //   AGH_rareEnemyDebug.forceRank = 10  // force [LR]
+    window.AGH_rareEnemyDebug = DEBUG_RARE_ENEMY;
+    if (DEBUG_RARE_ENEMY.log) {
+        console.log('[rareEnemy] loaded: forceRank=' + DEBUG_RARE_ENEMY.forceRank +
+            ' troops ' + FIRST_ELIGIBLE_TROOP_ID + '-' + LAST_ELIGIBLE_TROOP_ID +
+            ' | AGH_rareEnemyDebug.forceRank = 0 to restore the normal roll');
+    }
 })();
