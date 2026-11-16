@@ -14,17 +14,24 @@
  * member already exists there, but Scene_Battle and all Sprite_Enemy objects are
  * created later, so the name and the stats are final before the enemy appears.
  *
- *   Rank  HP    Def/Mdf  Exp/Gold  Effects
- *   R     x2    x1.10    x1.3      1 R effect
- *   SR    x4    x1.20    x1.6      1 SR effect  + 10% chance of one R effect
- *   SSR   x8    x1.35    x2.2      1 SSR effect + 10% chance of one effect of every lower rank
- *   UR    x16   x1.55    x3.0      ditto
- *   LR    x32   x1.80    x4.0      ditto
+ *   Rank  HP    Def    Dmg taken  Exp/Gold  Effects
+ *   R     x2    x1.10  x0.95      x1.3      1 R effect
+ *   SR    x4    x1.20  x0.88      x1.6      1 SR effect  + 10% chance of one R effect
+ *   SSR   x8    x1.35  x0.80      x2.2      1 SSR effect + 10% chance of one effect of every lower rank
+ *   UR    x16   x1.55  x0.72      x3.0      ditto
+ *   LR    x32   x1.80  x0.65      x4.0      ditto
  *
- * Def/Mdf are a guaranteed floor, separate from the random effect, because the
- * damage formula is subtractive ((a.atk*2 - b.def) * level): a pure HP bag still
- * dies quickly to an over-geared party, while extra def removes a flat amount
- * from every hit.
+ * Def and the damage-taken multiplier are a guaranteed floor, separate from the
+ * random effect: HP alone is not endurance. The damage formula is subtractive
+ * ((a.atk*2 - b.def) * level), so def can only be raised until the party's
+ * weakest attack stops landing - roughly x1.8 here - and the rest of the
+ * reduction has to come from pdr/mdr, which the engine applies after the
+ * formula and therefore cannot be inverted into healing.
+ *
+ * The second stat is pdr/mdr rather than mdf on purpose: no damage formula in
+ * this project reads b.mdf. Magic defence is b.mat (SkillFormula $attack1
+ * case 2/14), and mat is also the enemy's own magic attack, so raising it would
+ * silently turn a defensive bonus into an offensive one.
  *
  * The rank is carried by a synthetic trait object appended in
  * Game_Enemy#traitObjects, so the HP multiplier and every effect use the same
@@ -80,18 +87,29 @@
     // caps to 9999999 (MHP) and 99999 (the rest), so an x32 rank would only
     // clamp at a base HP of 312500 - far above any current enemy.
     //
-    // DEF/MDF are a guaranteed floor, not a random effect: without them a rare
-    // enemy is a pure HP bag that the party still shreds. The damage formula
-    // here is subtractive ($attack1: (a.atk*2 - b.def) * level), so raising def
-    // by N removes a flat N per hit instead of a share - the gain grows as the
-    // party's attack grows, which is exactly the over-geared case this has to
-    // cover. It also cannot run away: $attack1 floors damage at a.mdf/10.
+    // DEF and the damage-taken multiplier are a guaranteed floor, not a random
+    // effect: without them a rare enemy is a pure HP bag that the party still
+    // shreds. The damage formula here is subtractive
+    // ($attack1: (a.atk*2 - b.def) * level), so raising def by N removes a flat
+    // N per hit instead of a share - the gain grows as the party's attack
+    // grows, which is exactly the over-geared case this has to cover. (The
+    // mdf/10 seen in attack_DamageFormula is only the battle log's display
+    // clamp, not part of $attack1.)
+    //
+    // def is capped by arithmetic, not by taste: a real troop enemy has ~1000
+    // def and the party attacks for thousands, so x1.80 already removes 800 per
+    // hit, while going further would let a blended weapon formula (拳, 銃, 弓
+    // mix atk/mdf) land zero or negative damage. The rest of the endurance
+    // therefore comes from pdr/mdr, which the engine applies after the formula.
     var FIRST_RANK = 6;
     var LAST_RANK = 10;
     var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
     var RANK_HP_RATES = { 6: 2, 7: 4, 8: 8, 9: 16, 10: 32 };
     var RANK_DEF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
-    var RANK_MDF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
+    // pdr/mdr: multipliers on damage taken, so they are the one lever that is
+    // safe at any party strength. mdf is NOT used - see the @help note.
+    // This table is the single knob for how long a rare enemy lasts.
+    var RANK_DAMAGE_TAKEN = { 6: 0.95, 7: 0.88, 8: 0.80, 9: 0.72, 10: 0.65 };
     var RANK_EXP_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
     var RANK_GOLD_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
 
@@ -286,7 +304,7 @@
 
     // Party level and gear are constant for the whole setup, so they are counted
     // once per battle instead of once per enemy. The attack range is only used
-    // by the debug log, where it is the number the DEF floor has to be sized
+    // by the debug log, but it is the number the def floor has to be judged
     // against: $attack1 computes (a.atk*2 - b.def) * level, so the same def
     // bonus is worth very different amounts depending on party attack.
     function buildRareEnemyContext() {
@@ -355,7 +373,8 @@
         var traits = [
             paramRate(0, RANK_HP_RATES[rank]),
             paramRate(3, RANK_DEF_RATES[rank]),
-            paramRate(5, RANK_MDF_RATES[rank])
+            sparamRate(SPARAM.PDR, RANK_DAMAGE_TAKEN[rank]),
+            sparamRate(SPARAM.MDR, RANK_DAMAGE_TAKEN[rank])
         ];
         var labels = [];
         var own = pickRankEffect(rank);
