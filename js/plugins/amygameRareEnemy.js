@@ -58,6 +58,22 @@
  * normal way and need no cache invalidation: Game_Enemy#setup already reads mhp
  * through recoverAll, which is why paramBase must not be patched here.
  *
+ * The roll is one weighted draw over the whole ladder, not "upgrade or not, then
+ * which rank". Each rank's gacha weight is scaled by the party's own rarity, so
+ * the chance of drawing a rank is proportional to that weight. A battle member of
+ * rank m gives rank t the weight 1 + (m - t) while m >= t, and the weights of the
+ * whole party are summed, so an R/SR/SSR/UR member gives R enemies x1.1 / x1.2 /
+ * x1.3 / x1.4 per member (capped at x3): more members of the same tier raise it
+ * further, and the further above the rank a member sits the more it counts. A UR
+ * member also counts 1 against LR enemies, because UR is the top actor tier -
+ * there is no LR actor state, so nothing else could ever reach them.
+ *
+ * The party's rarity is read from the passive states skills 402-406 apply
+ * (605 UR / 606 SSR / 607 SR / 608 R / 609 N), which YEP_AutoPassiveStates folds
+ * into states() even though <パッシブ隠蔽> hides them. Level gap (x3 cap) and gear
+ * rarity (x2 cap) then scale the whole roll, and a map-authored rare spawn is cut
+ * to 20%.
+ *
  * Only troops 11..19 (雑魚戦1-10, built by enemy_troopPush) are eligible, so
  * bosses (troops 21+ / <BossEnemy>) and every event battle stay untouched.
  * Enemies already flagged rare by the map (var 242 rare pool, spawn slots 7/8)
@@ -339,6 +355,60 @@
         return best;
     }
 
+    // The party's own rarity raises the chance of every rank it is at or above.
+    // Each such member contributes 1 + (member rank - enemy rank), so an R member
+    // counts 1 for R enemies, an SR member 2 and an LR member 5 - the ratio the
+    // ladder asked for. A member below the rank does not count at all, with one
+    // exception: there is no actor tier above UR, so a UR member still counts 1
+    // against LR enemies (TOP_ACTOR_RANK). Summing over the party is what makes
+    // "more members of the same rarity" matter, and the cap keeps a full UR party
+    // from turning every battle into a rare one.
+    var PARTY_RARITY_CHANCE_PER_WEIGHT = 0.10;
+    var PARTY_RARITY_CHANCE_MAX = 3.0;
+    var TOP_ACTOR_RANK = 9;
+
+    function partyRarityFactor(rank, memberRanks) {
+        var weight = 0;
+        for (var i = 0; i < memberRanks.length; i++) {
+            var memberRank = memberRanks[i];
+            if (!memberRank) continue;
+            var distance = memberRank - rank;
+            if (distance < 0) {
+                if (memberRank < TOP_ACTOR_RANK) continue;
+                distance = 0;
+            }
+            weight += 1 + distance;
+        }
+        if (!weight) return 1;
+        return Math.min(PARTY_RARITY_CHANCE_MAX, 1 + weight * PARTY_RARITY_CHANCE_PER_WEIGHT);
+    }
+
+    // One factor per enemy rank, built once per battle because the party cannot
+    // change inside Game_Troop#setup.
+    function buildRankFactors(memberRanks) {
+        var factors = {};
+        for (var rank = FIRST_RANK; rank <= LAST_RANK; rank++) {
+            factors[rank] = partyRarityFactor(rank, memberRanks);
+        }
+        return factors;
+    }
+
+    // The weight a rank carries in the upgrade roll: the gacha weight scaled by
+    // the party factor. The roll is a single draw over the whole ladder, so
+    // scaling a rank's weight scales that rank's final chance by exactly the same
+    // amount - R enemies become up to x3 as likely for a UR party while LR
+    // enemies only reach x1.6, because nothing can be more than one tier above
+    // the best member.
+    function rareRankWeight(rank, factors) {
+        return RARITY_WEIGHTS[rank] * factors[rank];
+    }
+
+    function rareUpgradeWeightTotal(factors) {
+        var total = 0;
+        for (var rank = FIRST_RANK; rank <= LAST_RANK; rank++) total += rareRankWeight(rank, factors);
+        return total;
+    }
+
     // True for an enemy that came out of one of the map's rare spawn slots.
     function isAlreadyRareSpawn(enemy) {
         if (enemy.isStateAffected(ALREADY_RARE_STATE_ID)) return true;
@@ -347,10 +417,14 @@
         return rarePool.indexOf(enemy.enemyId()) >= 0;
     }
 
-    // Upgrade chance of one enemy. Rank ratios are untouched: the gap and gear
-    // factors only decide whether the roll happens at all.
+    // Upgrade chance of one enemy. The rank ratios come from the party-weighted
+    // weights, so this is a single roll over the whole ladder rather than
+    // "upgrade or not, then which rank": the gap and gear factors only decide how
+    // often the roll happens, and the party's rarity decides how much of the
+    // upgrade share each rank takes.
     function rareEnemyChance(enemy, context) {
-        var chance = rankWeightTotal(FIRST_RANK, LAST_RANK) / rankWeightTotal(1, LAST_RANK);
+        var normalWeight = rankWeightTotal(1, FIRST_RANK - 1);
+        var chance = context.rareWeightTotal / (normalWeight + context.rareWeightTotal);
         var enemyLevel = Number(enemy.level) || 0;
         if (enemyLevel > 0) {
             var levelGap = context.partyLevel - enemyLevel;
@@ -364,11 +438,12 @@
         return Math.min(1, chance);
     }
 
-    // Same weighted draw as the gacha, restricted to the five rare ranks.
-    function drawRareEnemyRank() {
-        var roll = Math.random() * rankWeightTotal(FIRST_RANK, LAST_RANK);
+    // Same weighted draw as the gacha, restricted to the five rare ranks and
+    // weighted by the party factor, so the share of each rank follows the party.
+    function drawRareEnemyRank(context) {
+        var roll = Math.random() * context.rareWeightTotal;
         for (var rank = FIRST_RANK; rank <= LAST_RANK; rank++) {
-            roll -= RARITY_WEIGHTS[rank];
+            roll -= rareRankWeight(rank, context.rankFactors);
             if (roll < 0) return rank;
         }
         return LAST_RANK;
@@ -394,8 +469,10 @@
         var atkTotal = 0;
         var matMin = Infinity;
         var matMax = 0;
+        var memberRanks = [];
         for (var i = 0; i < members.length; i++) {
             var actor = members[i];
+            memberRanks.push(actorRarityRank(actor));
             levelTotal += actor.level;
             atkTotal += actor.atk;
             if (actor.atk < atkMin) atkMin = actor.atk;
@@ -412,7 +489,7 @@
                 equipCount++;
             }
         }
-        return {
+        var context = {
             partyLevel: members.length ? levelTotal / members.length : 0,
             averageEquipRarity: equipCount ? equipRarityTotal / equipCount : EQUIP_RARITY_BASELINE,
             // x2 because the formula doubles the attack stat, not the def.
@@ -420,8 +497,16 @@
             atkMin: members.length ? atkMin : 0,
             atkMax: atkMax,
             matMin: members.length ? matMin : 0,
-            matMax: matMax
+            matMax: matMax,
+            // The rank of every battle member (0 = no rarity state) and the
+            // resulting per-rank chance multiplier, so neither is rebuilt per
+            // enemy.
+            memberRanks: memberRanks,
+            rankFactors: buildRankFactors(memberRanks),
+            rareWeightTotal: 0
         };
+        context.rareWeightTotal = rareUpgradeWeightTotal(context.rankFactors);
+        return context;
     }
 
     function isEligibleEnemy(enemy) {
@@ -735,6 +820,31 @@
         return parts.length ? ' | rates ' + parts.join(' ') : '';
     }
 
+    // DEBUG - REMOVE BEFORE RELEASE.
+    // The party's rarity is what the chance roll now leans on, so it is reported
+    // once per battle: how many battle members sit on each tier, and the chance
+    // multiplier each enemy rank gets from them.
+    function formatPartyRanks(memberRanks) {
+        var counts = {};
+        var labels = [];
+        for (var i = 0; i < memberRanks.length; i++) {
+            var rank = memberRanks[i] || 0;
+            counts[rank] = (counts[rank] || 0) + 1;
+        }
+        for (var r = LAST_RANK; r >= 5; r--) {
+            if (counts[r]) labels.push(RANK_KEYS[r] + counts[r]);
+        }
+        return labels.join(' ') || 'none';
+    }
+
+    function formatRankBoosts(factors) {
+        var labels = [];
+        for (var rank = FIRST_RANK; rank <= LAST_RANK; rank++) {
+            labels.push(RANK_KEYS[rank] + ' x' + factors[rank].toFixed(2));
+        }
+        return labels.join(' ');
+    }
+
     function applyRareEnemyRanks(troop, troopId) {
         if (troopId < FIRST_ELIGIBLE_TROOP_ID || troopId > LAST_ELIGIBLE_TROOP_ID) return;
         var members = troop.members();
@@ -748,6 +858,8 @@
             ' | equip rarity ' + context.averageEquipRarity.toFixed(1) +
             ' | party atk ' + context.atkMin + '-' + context.atkMax +
             ' mat ' + context.matMin + '-' + context.matMax +
+            ' | party ranks ' + formatPartyRanks(context.memberRanks) +
+            ' | rank boost ' + formatRankBoosts(context.rankFactors) +
             (forced ? ' | FORCED rank ' + RANK_KEYS[forced] : ''));
         var upgraded = 0;
         var reserves = 0;
@@ -769,7 +881,7 @@
             }
             var chance = rareEnemyChance(enemy, context);
             var roll = Math.random();
-            var rank = roll < chance ? drawRareEnemyRank() : 0;
+            var rank = roll < chance ? drawRareEnemyRank(context) : 0;
             if (forced) rank = forced;
             var base = '#' + (i + 1) + ' id' + enemy.enemyId() +
                 ' "' + enemy.originalName() + '"' +
