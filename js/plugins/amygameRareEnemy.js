@@ -90,9 +90,9 @@
     //   Currently 10 (LR): the top rank, x32 HP, x4.0 exp/gold, up to five
     //   stacked effects and rarity 9 bonus drops.
     // log: one console line per enemy, copyable from the F12 console.
-    // dumpParty: one block per battle with the party's live params, equipment
-    //   and states, plus the story and dungeon position. A rank can only be
-    //   judged against the content it belongs to: the same party reads
+    // dumpPartyOnBattle: one block per battle with the party's live params,
+    //   equipment, passive states and the story/dungeon position. A rank can
+    //   only be judged against the content it belongs to: the same party reads
     //   atk 1001 on its weakest member and 17294 on its carry, so a flat
     //   multiplier means something completely different for each of them.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
@@ -100,7 +100,7 @@
     var DEBUG_RARE_ENEMY = {
         forceRank: 10,
         log: true,
-        dumpParty: true
+        dumpPartyOnBattle: true
     };
 
     // Rarity ranks. 1-5 are the normal band, 6-10 are R/SR/SSR/UR/LR - the same
@@ -126,7 +126,9 @@
     // from pdr/mdr, which the engine applies after the formula.
     var FIRST_RANK = 6;
     var LAST_RANK = 10;
-    var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
+    // 5 is not an enemy rank: it is the actor tier N, which sits just below R on
+    // the same ladder (see ACTOR_RARITY_STATES).
+    var RANK_KEYS = { 5: 'N', 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
     var RANK_HP_RATES = { 6: 2, 7: 4, 8: 8, 9: 16, 10: 32 };
     var RANK_DEF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
     // Offence. A rare enemy that only soaks damage is a delay, not a fight, and
@@ -315,6 +317,26 @@
         var total = 0;
         for (var rank = firstRank; rank <= lastRank; rank++) total += RARITY_WEIGHTS[rank];
         return total;
+    }
+
+    // The rarity a battle member fights at is a passive state, not a parameter:
+    // skills 402-406 (レアリティ/UR..N) apply states 605-609, and
+    // YEP_AutoPassiveStates folds passives into states()/isStateAffected() even
+    // though <パッシブ隠蔽> keeps them out of the status window. The values are
+    // the gacha ladder itself, so a member rank and an enemy rank compare
+    // directly - N sits just below R. There is no LR actor tier (UR is the top),
+    // which is why the boost uses max(0, ...) rather than requiring member > enemy.
+    var ACTOR_RARITY_STATES = { 605: 9, 606: 8, 607: 7, 608: 6, 609: 5 };
+
+    function actorRarityRank(actor) {
+        var best = 0;
+        for (var stateId in ACTOR_RARITY_STATES) {
+            if (!ACTOR_RARITY_STATES.hasOwnProperty(stateId)) continue;
+            var rank = ACTOR_RARITY_STATES[stateId];
+            if (rank <= best) continue;
+            if (actor.isStateAffected(Number(stateId))) best = rank;
+        }
+        return best;
     }
 
     // True for an enemy that came out of one of the map's rare spawn slots.
@@ -526,7 +548,7 @@
     var debugPartyDumped = false;
 
     function debugDumpParty() {
-        if (!DEBUG_RARE_ENEMY.log || !DEBUG_RARE_ENEMY.dumpParty) return;
+        if (!DEBUG_RARE_ENEMY.log || !DEBUG_RARE_ENEMY.dumpPartyOnBattle) return;
         if (debugPartyDumped) return;
         debugPartyDumped = true;
         var members = $gameParty.battleMembers();
@@ -565,13 +587,103 @@
             }
             debugLog('[rareEnemy][party]      equip ' + (slotLabels.join(' ') || 'none') +
                 ' | avg rarity ' + (rarityCount ? (rarityTotal / rarityCount).toFixed(1) : '-'));
+        }
+        // The state list is printed by dumpBattleMemberStates below, together with
+        // the passive sources, so it is not repeated here.
+        dumpBattleMemberStates();
+    }
+
+    // DEBUG - REMOVE BEFORE RELEASE.
+    // Which passive states a battle member actually carries, and where each one
+    // comes from. YEP_AutoPassiveStates merges actor + class + every equip + every
+    // learned skill into passiveStatesRaw(); Game_BattlerBase#states() appends that
+    // list, so a <パッシブ隠蔽> state is invisible in the status window but is a
+    // real state for isStateAffected(). That is exactly why the rarity rank is read
+    // from states: skills 402-406 carry <Passive State: 605..609>, and nothing in
+    // the parameter block reveals the tier.
+    //
+    // Two lists are printed per source on purpose. The raw one is every
+    // <Passive State: N> the object declares; the resolved one is what survived
+    // meetPassiveStateCondition() (and battle-test skill injection), which is what
+    // the rank check reads.
+    function formatPassiveStateIds(ids) {
+        var labels = [];
+        for (var i = 0; i < ids.length; i++) {
+            var state = $dataStates[ids[i]];
+            labels.push(ids[i] + (state ? ' ' + state.name : ' ?'));
+        }
+        return labels.join(', ') || '-';
+    }
+
+    function formatPassiveSource(label, obj) {
+        if (!obj || !obj.passiveStates || !obj.passiveStates.length) return '';
+        return ' | ' + label + ' [' + formatPassiveStateIds(obj.passiveStates) + ']';
+    }
+
+    function dumpBattleMemberStates() {
+        var members = $gameParty.battleMembers();
+        debugLog('[rareEnemy][states] ' + members.length + ' battle members | ' +
+            'actor rarity states 605 UR / 606 SSR / 607 SR / 608 R / 609 N (no LR tier)');
+        for (var i = 0; i < members.length; i++) {
+            var actor = members[i];
+            var raw = actor.passiveStatesRaw ? actor.passiveStatesRaw() : [];
+            var rank = actorRarityRank(actor);
+            debugLog('[rareEnemy][states]   #' + (i + 1) + ' ' + actor.name() +
+                ' Lv' + actor.level + '/' + actor.maxLevel() +
+                ' | rank ' + (rank ? RANK_KEYS[rank] + '(' + rank + ')' : 'none') +
+                ' | passives ' + formatPassiveStateIds(raw));
+            var source = '';
+            source += formatPassiveSource('actor', actor.actor());
+            source += formatPassiveSource('class', actor.currentClass());
+            var equips = actor.equips();
+            for (var e = 0; e < equips.length; e++) {
+                source += formatPassiveSource('equip' + (e + 1), equips[e]);
+            }
+            var skills = actor.skills();
+            for (var s = 0; s < skills.length; s++) {
+                source += formatPassiveSource('skill' + skills[s].id, skills[s]);
+            }
+            debugLog('[rareEnemy][states]      sources' + (source || ' none'));
             var states = actor.states();
             var stateLabels = [];
-            for (var s = 0; s < states.length; s++) {
-                stateLabels.push(states[s].id + ' ' + states[s].name);
+            for (var t = 0; t < states.length; t++) {
+                stateLabels.push(states[t].id + ' ' + states[t].name);
             }
-            debugLog('[rareEnemy][party]      states ' + (stateLabels.join(', ') || 'none'));
+            debugLog('[rareEnemy][states]      states ' + (stateLabels.join(', ') || 'none'));
         }
+    }
+
+    // DEBUG - REMOVE BEFORE RELEASE.
+    // Console helpers, because the per-battle dump only fires once:
+    //   AGH_rareEnemyDebug.dumpStates()      - rerun the block above right now
+    //   AGH_rareEnemyDebug.findState(605)    - who carries state 605 ("UR")
+    //   AGH_rareEnemyDebug.findState('UR')   - same, by name
+    // findState matches an id exactly and a name by substring, so it also answers
+    // "who has レアリティ" or "who has レアエネミー".
+    function findStateOnParty(term) {
+        var members = $gameParty.battleMembers();
+        var wantedId = Number(term);
+        var wantedName = String(term);
+        var found = [];
+        for (var i = 0; i < members.length; i++) {
+            var actor = members[i];
+            var states = actor.states();
+            for (var s = 0; s < states.length; s++) {
+                var state = states[s];
+                var hit = wantedId > 0 ? state.id === wantedId
+                    : String(state.name).indexOf(wantedName) >= 0;
+                if (!hit) continue;
+                found.push('#' + (i + 1) + ' ' + actor.name() + ' ' + state.id + ' ' + state.name);
+            }
+        }
+        var text = '[rareEnemy][states] ' + term + ' -> ' +
+            (found.length ? found.join(' | ') : 'no battle member carries it');
+        console.log(text);
+        return found;
+    }
+
+    function dumpStatesNow() {
+        dumpBattleMemberStates();
     }
 
     // DEBUG - REMOVE BEFORE RELEASE.
@@ -833,10 +945,22 @@
     // can be changed from the F12 console without editing the file:
     //   AGH_rareEnemyDebug.forceRank = 0   // back to the real 12.25% roll
     //   AGH_rareEnemyDebug.forceRank = 10  // force [LR]
+    // The three commands below re-run the per-battle dumps on demand, so one
+    // battle is enough to inspect every member:
+    //   AGH_rareEnemyDebug.dumpParty()     // params, equipment, story position
+    //   AGH_rareEnemyDebug.dumpStates()    // passive states, their sources, rank
+    //   AGH_rareEnemyDebug.findState(605)  // who carries a state (id or name)
+    DEBUG_RARE_ENEMY.dumpParty = function() {
+        debugPartyDumped = false;
+        debugDumpParty();
+    };
+    DEBUG_RARE_ENEMY.dumpStates = dumpStatesNow;
+    DEBUG_RARE_ENEMY.findState = findStateOnParty;
     window.AGH_rareEnemyDebug = DEBUG_RARE_ENEMY;
     if (DEBUG_RARE_ENEMY.log) {
         console.log('[rareEnemy] loaded: forceRank=' + DEBUG_RARE_ENEMY.forceRank +
             ' troops ' + FIRST_ELIGIBLE_TROOP_ID + '-' + LAST_ELIGIBLE_TROOP_ID +
-            ' | AGH_rareEnemyDebug.forceRank = 0 to restore the normal roll');
+            ' | AGH_rareEnemyDebug.forceRank = 0 to restore the normal roll' +
+            ' | AGH_rareEnemyDebug.dumpStates() / .findState(605) / .dumpParty()');
     }
 })();
