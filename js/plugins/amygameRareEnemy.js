@@ -77,11 +77,17 @@
     //   Currently 10 (LR): the top rank, x32 HP, x4.0 exp/gold, up to five
     //   stacked effects and rarity 9 bonus drops.
     // log: one console line per enemy, copyable from the F12 console.
+    // dumpParty: one block per battle with the party's live params, equipment
+    //   and states, plus the story and dungeon position. A rank can only be
+    //   judged against the content it belongs to: the same party reads
+    //   atk 1001 on its weakest member and 17294 on its carry, so a flat
+    //   multiplier means something completely different for each of them.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
     // live from the console: AGH_rareEnemyDebug.forceRank = 10
     var DEBUG_RARE_ENEMY = {
         forceRank: 10,
-        log: true
+        log: true,
+        dumpParty: true
     };
 
     // Rarity ranks. 1-5 are the normal band, 6-10 are R/SR/SSR/UR/LR - the same
@@ -116,6 +122,15 @@
     var RANK_DAMAGE_TAKEN = { 6: 0.95, 7: 0.88, 8: 0.80, 9: 0.72, 10: 0.65 };
     var RANK_EXP_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
     var RANK_GOLD_RATES = { 6: 1.3, 7: 1.6, 8: 2.2, 9: 3.0, 10: 4.0 };
+
+    // The effect pool stacks multiplicatively on def: 絶対者 x2, 不落 x1.8,
+    // 要塞 x1.6, 鉄壁 x1.4 and 堅牢 x1.25, on top of the floor. A real battle
+    // produced def 984 -> 7970 (x8.1) from 絶対者+堅牢+不落, and that is the
+    // wrong kind of tough: against the party's carry it is an 18% cut, while
+    // every under-geared member collapses onto the a.mdf/10 minimum and stops
+    // contributing at all. The total def rate is therefore capped, so def stays
+    // a stat and pdr/mdr stays the part that actually decides the fight.
+    var MAX_DEF_RATE = 2.5;
 
     // Must stay identical to RARITY_DRAW_WEIGHTS in amygame.js (index 0 unused).
     // Ranks 1-5 are the "no upgrade" share, so the per-enemy upgrade chance is
@@ -371,6 +386,30 @@
         return false;
     }
 
+    // Collapses every code-21 trait of one parameter into a single capped one.
+    // The effect pool is drawn independently per rank, so the same parameter can
+    // be multiplied by several effects at once; this keeps the total bounded
+    // without touching what each effect is worth on its own.
+    function capParamRate(traits, paramId, cap) {
+        var total = 1;
+        var found = false;
+        for (var i = 0; i < traits.length; i++) {
+            var trait = traits[i];
+            if (trait.code !== Game_BattlerBase.TRAIT_PARAM || trait.dataId !== paramId) continue;
+            total *= trait.value;
+            found = true;
+        }
+        if (!found || total <= cap) return traits;
+        var kept = [];
+        for (var j = 0; j < traits.length; j++) {
+            var other = traits[j];
+            if (other.code === Game_BattlerBase.TRAIT_PARAM && other.dataId === paramId) continue;
+            kept.push(other);
+        }
+        kept.push(paramRate(paramId, cap));
+        return kept;
+    }
+
     // Applies the rank and returns the effect labels (used by the debug log).
     function applyRareEnemyRank(enemy, rank) {
         if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
@@ -390,6 +429,7 @@
             labels.push(extra.label);
             traits = traits.concat(extra.traits);
         }
+        traits = capParamRate(traits, 3, MAX_DEF_RATE);
         enemy._rareEnemyRank = rank;
         enemy._rareEnemyTraits = { traits: traits };
         enemy._rareEnemyEffectLabels = labels;
@@ -403,6 +443,66 @@
 
     function debugLog(text) {
         if (DEBUG_RARE_ENEMY.log) console.log(text);
+    }
+
+    // DEBUG - REMOVE BEFORE RELEASE.
+    // One block per battle: the party's live params, equipment and states, plus
+    // the story and dungeon position. A rank cannot be judged from the enemy
+    // side alone - the same party reads atk 1001 on its weakest member and
+    // 17294 on its carry, and the content behind the numbers decides whether
+    // that spread is normal progress or an over-levelled party.
+    var MAIN_QUEST_VARIABLES = [135, 136, 137, 138, 139, 140];
+    var EVENT_PROGRESS_VARIABLE = 528;
+    var DUNGEON_FLOOR_VARIABLE = 232;
+    var ENEMY_LEVEL_VARIABLE = 270;
+    var debugPartyDumped = false;
+
+    function debugDumpParty() {
+        if (!DEBUG_RARE_ENEMY.log || !DEBUG_RARE_ENEMY.dumpParty) return;
+        if (debugPartyDumped) return;
+        debugPartyDumped = true;
+        var members = $gameParty.battleMembers();
+        var quest = [];
+        for (var q = 0; q < MAIN_QUEST_VARIABLES.length; q++) {
+            quest.push($gameVariables.value(MAIN_QUEST_VARIABLES[q]));
+        }
+        debugLog('[rareEnemy][party] ' + members.length +
+            ' | main quest 135-140 [' + quest.join(',') + ']' +
+            ' | event ' + EVENT_PROGRESS_VARIABLE + ' ' + $gameVariables.value(EVENT_PROGRESS_VARIABLE) +
+            ' | dungeon floor ' + DUNGEON_FLOOR_VARIABLE + ' ' + $gameVariables.value(DUNGEON_FLOOR_VARIABLE) +
+            ' | enemy lv ' + ENEMY_LEVEL_VARIABLE + ' ' + $gameVariables.value(ENEMY_LEVEL_VARIABLE));
+        for (var i = 0; i < members.length; i++) {
+            var actor = members[i];
+            debugLog('[rareEnemy][party]   #' + (i + 1) + ' ' + actor.name() +
+                ' (' + actor.currentClass().name + ') Lv' + actor.level +
+                ' hp ' + actor.hp + '/' + actor.mhp + ' mp ' + actor.mp +
+                ' | atk ' + actor.atk + ' def ' + actor.def +
+                ' mat ' + actor.mat + ' mdf ' + actor.mdf +
+                ' agi ' + actor.agi + ' luk ' + actor.luk);
+            var equips = actor.equips();
+            var slotLabels = [];
+            var rarityTotal = 0;
+            var rarityCount = 0;
+            for (var e = 0; e < equips.length; e++) {
+                var equip = equips[e];
+                if (!equip) continue;
+                var equipRarity = Number(equip.meta['LotteryRearity']) || 0;
+                var slotName = $dataSystem.equipTypes[e + 1] || ('slot' + (e + 1));
+                slotLabels.push(slotName + ':' + equip.name + '(r' + equipRarity + ')');
+                if (equipRarity) {
+                    rarityTotal += equipRarity;
+                    rarityCount++;
+                }
+            }
+            debugLog('[rareEnemy][party]      equip ' + (slotLabels.join(' ') || 'none') +
+                ' | avg rarity ' + (rarityCount ? (rarityTotal / rarityCount).toFixed(1) : '-'));
+            var states = actor.states();
+            var stateLabels = [];
+            for (var s = 0; s < states.length; s++) {
+                stateLabels.push(states[s].id + ' ' + states[s].name);
+            }
+            debugLog('[rareEnemy][party]      states ' + (stateLabels.join(', ') || 'none'));
+        }
     }
 
     // DEBUG - REMOVE BEFORE RELEASE.
@@ -458,6 +558,7 @@
         if (troopId < FIRST_ELIGIBLE_TROOP_ID || troopId > LAST_ELIGIBLE_TROOP_ID) return;
         var members = troop.members();
         if (!members.length) return;
+        debugDumpParty();
         var context = buildRareEnemyContext();
         var forced = Number(DEBUG_RARE_ENEMY.forceRank) || 0;
         debugLog('[rareEnemy] troop ' + troopId + ' "' + troop.troop().name + '"' +
@@ -589,6 +690,8 @@
     // --- hooks ---------------------------------------------------------------
     var _Game_Troop_setup = Game_Troop.prototype.setup;
     Game_Troop.prototype.setup = function(troopId) {
+        // One party dump per battle, not one per troop build.
+        debugPartyDumped = false;
         _Game_Troop_setup.call(this, troopId);
         applyRareEnemyRanks(this, troopId);
     };
