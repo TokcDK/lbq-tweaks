@@ -695,9 +695,11 @@
         var labels = [];
         for (var i = 0; i < ids.length; i++) {
             var state = $dataStates[ids[i]];
-            // Several actor notes carry <Passive State: 0>. State 0 does not
-            // exist, so the condition gate drops it before it can be applied;
-            // printing it as "0 ?" only makes the line look broken.
+            // State 0 is not a state. Every actor inherits YEP_AutoPassiveStates'
+            // "Actor Passives" parameter, and its empty tokens become 0 through
+            // parseInt('') || 0, so the raw list starts and ends with one. The
+            // condition gate discards them before they can be applied; printing
+            // them as "0 ?" only makes the line look broken.
             if (!state) continue;
             labels.push(ids[i] + ' ' + state.name);
         }
