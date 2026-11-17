@@ -103,19 +103,19 @@
     // forceRank: 0 = normal behaviour. 6..10 forces every eligible enemy of an
     //   eligible troop to that rank and ignores the chance roll, so the whole
     //   chain (prefix, HP, effect, exp/gold, drop) can be inspected in game.
-    //   Currently 10 (LR): the top rank, x32 HP, x4.0 exp/gold, up to five
-    //   stacked effects and rarity 9 bonus drops.
     // log: one console line per enemy, copyable from the F12 console.
     // dumpPartyOnBattle: one block per battle with the party's live params,
     //   equipment, passive states and the story/dungeon position. A rank can
     //   only be judged against the content it belongs to: the same party reads
     //   atk 1001 on its weakest member and 17294 on its carry, so a flat
     //   multiplier means something completely different for each of them.
+    // Both are OFF for release and are kept for the next balance pass: set
+    // forceRank = 10 to see every rank at once, log = true to get the lines back.
     // The object is exposed as window.AGH_rareEnemyDebug, so it can be changed
-    // live from the console: AGH_rareEnemyDebug.forceRank = 10
+    // live from the console without editing the file.
     var DEBUG_RARE_ENEMY = {
-        forceRank: 10,
-        log: true,
+        forceRank: 0,
+        log: false,
         dumpPartyOnBattle: true
     };
 
@@ -695,7 +695,11 @@
         var labels = [];
         for (var i = 0; i < ids.length; i++) {
             var state = $dataStates[ids[i]];
-            labels.push(ids[i] + (state ? ' ' + state.name : ' ?'));
+            // Several actor notes carry <Passive State: 0>. State 0 does not
+            // exist, so the condition gate drops it before it can be applied;
+            // printing it as "0 ?" only makes the line look broken.
+            if (!state) continue;
+            labels.push(ids[i] + ' ' + state.name);
         }
         return labels.join(', ') || '-';
     }
@@ -956,28 +960,24 @@
         return true;
     }
 
-    // The bonus item is drawn one rank below the enemy, so an R enemy hands out a
-    // normal-band item and an LR enemy tops out at UR. Returns null when the pool
-    // is empty; the caller logs the outcome.
+    // The bonus item is the tier directly below the enemy, so an R enemy hands out
+    // a rarity-5 item and an LR enemy a UR one. It used to be a gacha-weighted draw
+    // over rarities 1..rank-1, which made the top rank drop rarity 1 two times in
+    // three (640/1861) - a reward that reads as a bug in play. Lower rarities are
+    // only used when every item of the intended one is unavailable, because the
+    // pools are small and most entries are <Max Item: 1>: once the party owns all
+    // eight rarity-9 items an LR enemy starts handing out rarity 8.
     function drawRareDropItem(rank) {
-        var maxRarity = rank - 1;
-        if (maxRarity < 1) return null;
-        var roll = Math.random() * rankWeightTotal(1, maxRarity);
-        var rarity = maxRarity;
-        for (var candidate = 1; candidate <= maxRarity; candidate++) {
-            roll -= RARITY_WEIGHTS[candidate];
-            if (roll < 0) {
-                rarity = candidate;
-                break;
+        for (var rarity = rank - 1; rarity >= 1; rarity--) {
+            var ids = itemIdsOfRarity(rarity);
+            var available = [];
+            for (var i = 0; i < ids.length; i++) {
+                if (isItemAvailable($dataItems[ids[i]])) available.push(ids[i]);
             }
+            if (!available.length) continue;
+            return $dataItems[available[Math.floor(Math.random() * available.length)]];
         }
-        var ids = itemIdsOfRarity(rarity);
-        var available = [];
-        for (var i = 0; i < ids.length; i++) {
-            if (isItemAvailable($dataItems[ids[i]])) available.push(ids[i]);
-        }
-        if (!available.length) return null;
-        return $dataItems[available[Math.floor(Math.random() * available.length)]];
+        return null;
     }
 
     // --- hooks ---------------------------------------------------------------
