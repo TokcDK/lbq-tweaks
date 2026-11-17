@@ -14,14 +14,21 @@
  * member already exists there, but Scene_Battle and all Sprite_Enemy objects are
  * created later, so the name and the stats are final before the enemy appears.
  *
- *   Rank  HP    Def     Dmg taken  Exp/Gold  Effects
- *   R     x2    x1.10   x0.95      x1.3      1 R effect
- *   SR    x4    x1.20   x0.88      x1.6      1 SR effect  + 10% chance of one R effect
- *   SSR   x8    x1.35   x0.80      x2.2      1 SSR effect + 10% chance of one effect of every lower rank
- *   UR    x16   x1.55   x0.72      x3.0      ditto
- *   LR    x32   x1.80   x0.65      x4.0      ditto
+ *   Rank  HP    Atk/Mat  Agi    Def     Dmg taken  Exp/Gold  Effects
+ *   R     x2    x1.10    x1.05  x1.10   x0.95      x1.3      1 R effect
+ *   SR    x4    x1.20    x1.10  x1.20   x0.88      x1.6      + 10% chance of one R effect
+ *   SSR   x8    x1.32    x1.15  x1.35   x0.80      x2.2      + 10% chance of every lower rank
+ *   UR    x16   x1.45    x1.20  x1.55   x0.72      x3.0      ditto
+ *   LR    x32   x1.60    x1.28  x1.80   x0.65      x4.0      ditto
  *
- * Def and the damage-taken multiplier are a guaranteed floor, separate from the
+ * Atk/Mat is a guaranteed offensive floor as well as a defensive one: a rare
+ * enemy that only soaks damage is a delay rather than a fight, and LR is only
+ * 8/1869 = 0.43% per enemy, so meeting one has to matter. mat doubles as magic
+ * defence, because $attack1 cases 2/14 defend with b.mat. Agi only decides turn
+ * order (YEP_X_BattleSysCTB and STB are both disabled here), so it means
+ * "strikes before the party can heal", not extra turns.
+ *
+ * Def and the damage-taken multiplier are the defensive floor, separate from the
  * random effect: HP alone is not endurance. The damage formula is subtractive
  * ((a.atk*2 - b.def) * level), so def can only be raised until the party's
  * weakest attack stops landing, and the rest of the reduction has to come from
@@ -122,6 +129,14 @@
     var RANK_KEYS = { 6: 'R', 7: 'SR', 8: 'SSR', 9: 'UR', 10: 'LR' };
     var RANK_HP_RATES = { 6: 2, 7: 4, 8: 8, 9: 16, 10: 32 };
     var RANK_DEF_RATES = { 6: 1.10, 7: 1.20, 8: 1.35, 9: 1.55, 10: 1.80 };
+    // Offence. A rare enemy that only soaks damage is a delay, not a fight, and
+    // LR is 8/1869 = 0.43% per enemy, so it has to be worth meeting. atk is the
+    // physical power (a.atk * 2) and mat is the magic power (a.mat * 2) - and
+    // mat doubles as magic defence, since $attack1 cases 2/14 defend with b.mat.
+    var RANK_ATTACK_RATES = { 6: 1.10, 7: 1.20, 8: 1.32, 9: 1.45, 10: 1.60 };
+    // agi only decides turn order here: YEP_X_BattleSysCTB and STB are both
+    // disabled, so this is "strikes before the party can heal", not extra turns.
+    var RANK_AGILITY_RATES = { 6: 1.05, 7: 1.10, 8: 1.15, 9: 1.20, 10: 1.28 };
     // pdr/mdr: multipliers on damage taken, so they are the one lever that is
     // safe at any party strength. mdf is NOT used - see the @help note.
     // This table is the single knob for how long a rare enemy lasts.
@@ -137,6 +152,12 @@
     // contributing at all. The total def rate is therefore capped, so def stays
     // a stat and pdr/mdr stays the part that actually decides the fight.
     var MAX_DEF_RATE = 2.5;
+
+    // atk/mat need their own ceiling for the same reason: 絶対者 (x2), 覇王
+    // (x1.8), 暴君 (x1.6) and 剛力 (x1.25) all multiply attack, so a lucky draw
+    // reaches x9 on top of the floor and one-shots the back row. x3 keeps an LR
+    // hit at roughly a quarter of a squishy member's HP.
+    var MAX_ATTACK_RATE = 3.0;
 
     // The floor is also clamped against the party that is actually fighting.
     // The formula is subtractive, so a flat +800 def is ~6% of a carry's hit and
@@ -457,6 +478,9 @@
         if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
         var traits = [
             paramRate(0, RANK_HP_RATES[rank]),
+            paramRate(2, RANK_ATTACK_RATES[rank]),
+            paramRate(4, RANK_ATTACK_RATES[rank]),
+            paramRate(6, RANK_AGILITY_RATES[rank]),
             paramRate(3, rareEnemyDefRate(enemy, rank, context)),
             sparamRate(SPARAM.PDR, RANK_DAMAGE_TAKEN[rank]),
             sparamRate(SPARAM.MDR, RANK_DAMAGE_TAKEN[rank])
@@ -472,6 +496,8 @@
             traits = traits.concat(extra.traits);
         }
         traits = capParamRate(traits, 3, MAX_DEF_RATE);
+        traits = capParamRate(traits, 2, MAX_ATTACK_RATE);
+        traits = capParamRate(traits, 4, MAX_ATTACK_RATE);
         enemy._rareEnemyRank = rank;
         enemy._rareEnemyTraits = { traits: traits };
         enemy._rareEnemyEffectLabels = labels;
