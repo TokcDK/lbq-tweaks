@@ -24,9 +24,15 @@
  * Def and the damage-taken multiplier are a guaranteed floor, separate from the
  * random effect: HP alone is not endurance. The damage formula is subtractive
  * ((a.atk*2 - b.def) * level), so def can only be raised until the party's
- * weakest attack stops landing - roughly x1.8 here - and the rest of the
- * reduction has to come from pdr/mdr, which the engine applies after the
- * formula.
+ * weakest attack stops landing, and the rest of the reduction has to come from
+ * pdr/mdr, which the engine applies after the formula.
+ *
+ * The def floor is measured against the party that is actually fighting, not a
+ * fixed multiplier: +800 def is ~6% of a level-99 UR carry's hit and the whole
+ * hit for a level-40 R member. Without that clamp the same LR enemy went from
+ * 50 to 115 times a normal enemy's duration as the party got weaker, which is a
+ * wall rather than a challenge. With it the ratio stays 50-58x for any party
+ * that can hurt the enemy at all (see .workbuddy-ai/tmp/balance_rare_enemy.cjs).
  *
  * Every skill wraps its formula in Math.max(..., a.mdf / 10), so over-defending
  * never heals: damage collapses to the attacker's mdf/10 instead. That is why
@@ -131,6 +137,15 @@
     // contributing at all. The total def rate is therefore capped, so def stays
     // a stat and pdr/mdr stays the part that actually decides the fight.
     var MAX_DEF_RATE = 2.5;
+
+    // The floor is also clamped against the party that is actually fighting.
+    // The formula is subtractive, so a flat +800 def is ~6% of a carry's hit and
+    // 100% of an under-geared member's: measured over party attack 1200..17294,
+    // a fixed x1.80 turns "an LR enemy takes 50 hits" into "takes 115 hits",
+    // which is a wall rather than a challenge. The floor may therefore never
+    // remove more than this share of the party's unmodified damage - pdr/mdr
+    // already carries the endurance, and it scales with nothing.
+    var DEF_BONUS_MAX_CUT = 0.15;
 
     // Must stay identical to RARITY_DRAW_WEIGHTS in amygame.js (index 0 unused).
     // Ranks 1-5 are the "no upgrade" share, so the per-enemy upgrade chance is
@@ -322,10 +337,10 @@
     }
 
     // Party level and gear are constant for the whole setup, so they are counted
-    // once per battle instead of once per enemy. The attack range is only used
-    // by the debug log, but it is the number the def floor has to be judged
-    // against: $attack1 computes (a.atk*2 - b.def) * level, so the same def
-    // bonus is worth very different amounts depending on party attack.
+    // once per battle instead of once per enemy. averageAttackPower is what the
+    // def floor is clamped against: $attack1 computes (a.atk*2 - b.def) * level,
+    // so the same def bonus is worth very different amounts depending on how
+    // hard the party hits.
     function buildRareEnemyContext() {
         var members = $gameParty.battleMembers();
         var levelTotal = 0;
@@ -333,11 +348,13 @@
         var equipCount = 0;
         var atkMin = Infinity;
         var atkMax = 0;
+        var atkTotal = 0;
         var matMin = Infinity;
         var matMax = 0;
         for (var i = 0; i < members.length; i++) {
             var actor = members[i];
             levelTotal += actor.level;
+            atkTotal += actor.atk;
             if (actor.atk < atkMin) atkMin = actor.atk;
             if (actor.atk > atkMax) atkMax = actor.atk;
             if (actor.mat < matMin) matMin = actor.mat;
@@ -355,6 +372,8 @@
         return {
             partyLevel: members.length ? levelTotal / members.length : 0,
             averageEquipRarity: equipCount ? equipRarityTotal / equipCount : EQUIP_RARITY_BASELINE,
+            // x2 because the formula doubles the attack stat, not the def.
+            averageAttackPower: members.length ? (atkTotal / members.length) * 2 : 0,
             atkMin: members.length ? atkMin : 0,
             atkMax: atkMax,
             matMin: members.length ? matMin : 0,
@@ -410,12 +429,35 @@
         return kept;
     }
 
+    // Def rate for one rank, clamped against the party that is actually here.
+    // The formula is subtractive, so the same +800 def is a rounding error for
+    // a carry and the whole hit for an under-geared member: measured over party
+    // attack 1200..17294 the fixed x1.80 ladder turned "an LR enemy takes 50
+    // hits" into "takes 115 hits". DEF_BONUS_MAX_CUT bounds that, so the rank
+    // means the same thing whether the party is level 15 or level 99.
+    function rareEnemyDefRate(enemy, rank, context) {
+        var rate = RANK_DEF_RATES[rank];
+        var baseDef = enemy.def;
+        if (!baseDef || !context) return rate;
+        var power = context.averageAttackPower;
+        // Already a wall: a def bonus cannot change a hit that is floored
+        // anyway, and a party that buffs itself mid-fight must not be punished
+        // for the weaker snapshot taken at setup.
+        if (!(power > baseDef)) return 1;
+        var normalDamage = power - baseDef;
+        var maxDef = power - (1 - DEF_BONUS_MAX_CUT) * normalDamage;
+        var targetDef = baseDef * rate;
+        if (targetDef > maxDef) targetDef = maxDef;
+        if (targetDef <= baseDef) return 1;
+        return targetDef / baseDef;
+    }
+
     // Applies the rank and returns the effect labels (used by the debug log).
-    function applyRareEnemyRank(enemy, rank) {
+    function applyRareEnemyRank(enemy, rank, context) {
         if (rank > H_ATTACK_MAX_RANK && isHAttackEnemy(enemy)) rank = H_ATTACK_MAX_RANK;
         var traits = [
             paramRate(0, RANK_HP_RATES[rank]),
-            paramRate(3, RANK_DEF_RATES[rank]),
+            paramRate(3, rareEnemyDefRate(enemy, rank, context)),
             sparamRate(SPARAM.PDR, RANK_DAMAGE_TAKEN[rank]),
             sparamRate(SPARAM.MDR, RANK_DAMAGE_TAKEN[rank])
         ];
@@ -475,6 +517,7 @@
             var actor = members[i];
             debugLog('[rareEnemy][party]   #' + (i + 1) + ' ' + actor.name() +
                 ' (' + actor.currentClass().name + ') Lv' + actor.level +
+                '/' + actor.maxLevel() +
                 ' hp ' + actor.hp + '/' + actor.mhp + ' mp ' + actor.mp +
                 ' | atk ' + actor.atk + ' def ' + actor.def +
                 ' mat ' + actor.mat + ' mdf ' + actor.mdf +
@@ -608,7 +651,7 @@
             var expBefore = enemy.exp();
             var goldBefore = enemy.gold();
             var ratesBefore = DEBUG_RARE_ENEMY.log ? readTraitRates(enemy) : null;
-            var labels = applyRareEnemyRank(enemy, rank);
+            var labels = applyRareEnemyRank(enemy, rank, context);
             upgraded++;
             // applyRareEnemyRank lowers the rank of an H attack enemy, so the
             // applied rank is the one to report, not the drawn one.
