@@ -345,8 +345,6 @@ valueMapNameSpecialStaging = Array(501).fill(0);
 // Database derived collector arrays
 //---------------------------------------------------------------------------
 
-//Game variable that receives the map ids whose events must not respawn.
-const EVENT_RESPAWN_BAN_VAR_ID = 202;
 //Item icon index that marks a "title" item (its effect works without equipping).
 const TITLE_ITEM_ICON_INDEX = 234;
 //valueAttackAmplifysActorId shape: one row per actor, one column per element.
@@ -580,7 +578,6 @@ amygame_originalVal = function(){
   //一日始まりコモンとスキル習得タイミングで実行。
   item_addSynthesisHelp();
 
-  collectEventRespawnBanMapIds();
   weather_set();
 
   //Database scans. The order is kept because several arrays receive ids from
@@ -592,21 +589,6 @@ amygame_originalVal = function(){
   collectArmorMetadata();
 
 };
-
-//Collects the map ids whose events must stay dead (<EventRespawnBan>) into
-//game variable 202, which the map transfer code reads.
-function collectEventRespawnBanMapIds() {
-  $gameVariables.setValue(EVENT_RESPAWN_BAN_VAR_ID, []);
-  //Cached once: the variable is filled in place below.
-  const respawnBanMapIds = $gameVariables.value(EVENT_RESPAWN_BAN_VAR_ID);
-  const mapData = $dataMap;
-
-  for (let mapId = 1; mapId < mapData.length; mapId++) {
-    const mapEntry = mapData[mapId];
-    if (!mapEntry || !mapEntry.meta['EventRespawnBan']) continue;
-    respawnBanMapIds.push(mapId);
-  };
-}
 
 //amygame_elementIcon(id3);
 // Element / skill-type id -> [specialFlag, slot1, slot2, slot3].

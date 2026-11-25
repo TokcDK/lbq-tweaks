@@ -861,14 +861,9 @@
   };
 
   // Replaces (6x): the one-line talk popup (common event 60).
-  // NOTE: the original assigned valueTalkSet twice, the second assignment
-  // overwriting the first with [0,0,0]. That looks like a leftover bug in the
-  // event data, but it is preserved here on purpose so behaviour is identical;
-  // if the intent was [mode, 250, eventId], delete the second line.
   AGH_openTalkWindow = function (interp, mode) {
     $gameVariables.setValue(172, 21);
     valueTalkSet = [mode, 250, interp._eventId];
-    valueTalkSet = [0, 0, 0];
     interp.setupChild($dataCommonEvents[60].list, 0);
   };
 
@@ -1836,20 +1831,14 @@
 
   // Replaces (1x, state 194 トレマーラウンド): applies the two tremolo states to
   // every battle member, then drops this state.
-  //
-  // NOTE: `actor` is declared with `var` inside the loop, so after the loop it
-  // still points at the *last* battle member and only that member loses the
-  // state. Preserved on purpose; hoisting the declaration would change which
-  // battler is affected.
   AGH_stateApplyTremaRound = function (user, target, stateId) {
-    let actor;
     const battleMembers2 = $gameParty.battleMembers();
     for (let i = 0; i < battleMembers2.length; i++) {
-      actor = battleMembers2[i];
+      const actor = battleMembers2[i];
       actor.addState(206);
       actor.addState(207);
     }
-    actor.removeState(stateId);
+    user.removeState(stateId);
   };
 
   // Replaces (2x, states 266 連撃ボーナス / 267 三連撃ボーナス): battle-log banner.
@@ -12453,7 +12442,10 @@
 
   // Replaces (1x): CommonEvents.json:common-event:102|戦闘後
   AGH_fillArrayAfterBattle = function () {
-    valueAttackAmplifysActorId = Array(21).fill(Array(100).fill(0));
+    valueAttackAmplifysActorId = Array.from(
+      { length: 21 },
+      () => Array(100).fill(0)
+    );
   };
 
   // Replaces (1x): CommonEvents.json:common-event:102|戦闘後
@@ -12739,9 +12731,8 @@
       const actorData = $dataActors[actorId];
       $gameVariables.setValue(300, Number(actorData.meta["tachiePicId"]));
       const pictureIdText = String(getPreviousTachiePicId());
-      if ($gameActors.actor(actorId).tp >= 100) {
-        // "r,g,b" afterimage tint of the tachie picture.
-        const afterimageRgb = actorData.meta["AfterimageRGB"].split(",");
+      const afterimageRgb = (actorData.meta["AfterimageRGB"] || "").split(",");
+      if ($gameActors.actor(actorId).tp >= 100 && afterimageRgb.length >= 3) {
         const args = new Array(
           pictureIdText,
           "20",

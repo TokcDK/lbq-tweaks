@@ -990,12 +990,6 @@ const STATUS_TWO_MEMBER_OFFSET_X = 512;
 const STATUS_MULTI_MEMBER_SCALE = 50;
 // 堕落スキル → 状態段階。上から順に判定し、最後に一致したものが残る(=元コードの上書き順)
 const STATUS_LEVEL_SKILLS = [[62, 2], [64, 3], [66, 4], [68, 5], [70, 6]];
-//NOTE: 元コードのまま。3 人以上の時の位置指定は id 2〜8 を判定しており、
-//      ループ範囲(50〜)と一致しないため実際には適用されない。
-const STATUS_MULTI_MEMBER_POSITIONS = {
-  2: [256, 384], 3: [0, 384], 4: [256, 384], 5: [512, 0],
-  6: [768, 384], 7: [512, 384], 8: [768, 384]
-};
 
 //現状確認時直前シーンCG表示
 genjou_tyokuzenScene = function () {
@@ -1075,20 +1069,19 @@ function moveStatusTwoMemberPictures() {
 
 // 3 人以上の時は全部を縮小して並べる。
 function layoutStatusMultiMemberPictures(pictureCounter) {
-  const lastPictureId = STATUS_PICTURE_ID_BASE + pictureCounter;
+  for (let memberIndex = 0; memberIndex < pictureCounter; memberIndex++) {
+    const firstPictureId = STATUS_PICTURE_ID_BASE + 1 + memberIndex * 2;
+    const gridX = (memberIndex % 3) * 256;
+    const gridY = Math.floor(memberIndex / 3) * 384;
+    for (let pictureId = firstPictureId; pictureId <= firstPictureId + 1; pictureId++) {
+      const picture = $gameScreen.picture(pictureId);
+      if (!picture) continue;
 
-  for (let pictureId = STATUS_PICTURE_ID_BASE; pictureId <= lastPictureId; pictureId++) {
-    const picture = $gameScreen.picture(pictureId);
-    if (!picture) continue;
-
-    picture._scaleX = STATUS_MULTI_MEMBER_SCALE;
-    picture._scaleY = STATUS_MULTI_MEMBER_SCALE;
-
-    const gridPosition = STATUS_MULTI_MEMBER_POSITIONS[pictureId];
-    if (!gridPosition) continue;
-
-    picture._x = gridPosition[0];
-    picture._y = gridPosition[1];
+      picture._scaleX = STATUS_MULTI_MEMBER_SCALE;
+      picture._scaleY = STATUS_MULTI_MEMBER_SCALE;
+      picture._x = gridX;
+      picture._y = gridY;
+    }
   }
 }
 //#endregion

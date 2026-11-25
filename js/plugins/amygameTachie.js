@@ -116,7 +116,8 @@ picTachie_move1 = function (picId, offsetX, offsetY, scaleOffsetX, scaleOffsetY,
   const newScaleX = picture.scaleX() + (Number(scaleOffsetX) || 0);
   const newScaleY = picture.scaleY() + (Number(scaleOffsetY) || 0);
   const pictureOrigin = picture.origin();
-  $gameScreen.movePicture(picId, pictureOrigin, newX, newY, newScaleX, newScaleY, Number(targetOpacity) || 255, 0, Number(moveDuration) || 60);
+  const opacity = targetOpacity == null ? 255 : Number(targetOpacity);
+  $gameScreen.movePicture(picId, pictureOrigin, newX, newY, newScaleX, newScaleY, opacity, 0, Number(moveDuration) || 60);
 };
 
 //衣装状態でスイッチオンオフ.<EvStartCloth:1,1>と併用

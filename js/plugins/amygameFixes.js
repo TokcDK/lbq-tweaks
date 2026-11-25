@@ -8,8 +8,6 @@
 
 (function () {
 
-    let wasExecuted = false;
-
     // Battle clothing damage rate modifier, game variable 613 (percent).
     // 0 = default 100%, 200 = twice as likely, 10000 = every damaging hit tears
     // a part. Forced on every save load so an existing save picks it up.
@@ -59,7 +57,7 @@
     // functions need to run after saved game loaded
     /*:
     * @function
-    * @runs after saved game loaded, wasExecuted control it to run once
+    * @runs after saved game loaded
     * @obsolete, it can be wrote inside saved game and call in old save loaded
     */
     run_old_savegame_fixes = function () {
@@ -67,7 +65,7 @@
     };
     /*:
     * @function
-    * @runs after saved game loaded, wasExecuted control it to run once
+    * @runs after saved game loaded
     */
     runOldSavegameFixes = function () {
         applyBattleClothesDamagePercent(); // same value as on save load, also for a new game
@@ -76,19 +74,8 @@
             'run_old_savegame_fixes fired!'
         );
 
-        if (wasExecuted) return;
-
-        console.debug(
-            'run_old_savegame_fixes continued! / wasExecuted is ' + wasExecuted
-        );
-
         const leader = $gameParty && $gameParty.leader();
         if (!leader) return;
-
-        // Only consume the one-shot flag once the fix has actually been applied.
-        // Setting it before the guard above would silently skip the repair for the
-        // whole save if this runs before $gameParty is available.
-        wasExecuted = true;
 
         for (const skillId of skillIdsToCheck) {
             if (leader.isLearnedSkill(skillId)) continue;

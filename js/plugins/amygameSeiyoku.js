@@ -2086,9 +2086,9 @@ seiyoku_kanniHyouji = function () {
 
 };
 
-// Current total of a stat: the 401-440 block reads the H state array, the rest the skill masteries.
+// Current total of a stat: variables 401-430 read the H state array, the rest the skill masteries.
 function readStatDisplayValue(actor, hStateValues, statVarId) {
-  if (statVarId >= VAR_HSTATE_PENDING_FIRST && statVarId <= VAR_SUPPRESSION_TARGET_LAST) {
+  if (statVarId >= VAR_HSTATE_PENDING_FIRST && statVarId <= VAR_HSTATE_PENDING_DEVELOPMENT_BASE) {
     return hStateValues[statVarId - VAR_HSTATE_ECSTASY_BASE];
   };
 

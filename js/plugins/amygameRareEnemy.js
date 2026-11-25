@@ -74,7 +74,7 @@
  * rarity (x2 cap) then scale the whole roll, and a map-authored rare spawn is cut
  * to 20%.
  *
- * Only troops 11..19 (雑魚戦1-10, built by enemy_troopPush) are eligible, so
+ * Only troops 11..20 (雑魚戦1-10, built by enemy_troopPush) are eligible, so
  * bosses (troops 21+ / <BossEnemy>) and every event battle stay untouched.
  * Enemies already flagged rare by the map (var 242 rare pool, spawn slots 7/8)
  * may still be promoted, at a heavily reduced chance. Enemies the map flagged as
@@ -191,10 +191,10 @@
     // exactly the gacha chance of drawing rank 6 or better: 229/1869 = 12.25%.
     var RARITY_WEIGHTS = [0, 640, 420, 280, 180, 120, 85, 60, 44, 32, 8];
 
-    // Troops built per battle: 11-19 by enemy_troopPush (雑魚戦1-10). Troop 10 is
+    // Troops built per battle: 11-20 by enemy_troopPush (雑魚戦1-10). Troop 10 is
     // the H battle (henemy_troopPush) and 21+ are boss troops, both excluded.
     var FIRST_ELIGIBLE_TROOP_ID = 11;
-    var LAST_ELIGIBLE_TROOP_ID = 19;
+    var LAST_ELIGIBLE_TROOP_ID = 20;
 
     // Map-authored rare enemies (spawn slots 7/8) may still be promoted, but the
     // chance is cut this much: they are already the map's rare spawn.
@@ -602,9 +602,9 @@
             labels.push(extra.label);
             traits = traits.concat(extra.traits);
         }
-        traits = capParamRate(traits, 3, MAX_DEF_RATE);
-        traits = capParamRate(traits, 2, MAX_ATTACK_RATE);
-        traits = capParamRate(traits, 4, MAX_ATTACK_RATE);
+        traits = capParamRate(traits, 3, MAX_DEF_RATE / enemy.paramRate(3));
+        traits = capParamRate(traits, 2, MAX_ATTACK_RATE / enemy.paramRate(2));
+        traits = capParamRate(traits, 4, MAX_ATTACK_RATE / enemy.paramRate(4));
         enemy._rareEnemyRank = rank;
         enemy._rareEnemyTraits = { traits: traits };
         enemy._rareEnemyEffectLabels = labels;

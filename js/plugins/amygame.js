@@ -749,6 +749,7 @@
       Number(valueItems[itemId].meta.SwicthOnOffUse),
       false
     );
+    applySkillSwitchName(valueItems[itemId], false);
   };
 
   //主人公がパーソナルスキルを道具で習得
@@ -1756,8 +1757,6 @@ abNomal_Clear = function (
   //図鑑のテキスト代入
   // Shared helpers for the map glossary (scene_Glossarytext1) and the enemy
   // description builder (Glossarytext1ProcessEnemyData).
-  // Enemies described by an item are cloned from the database starting at this id.
-  const ENEMY_CLONE_BASE_ID = 21;
   // <PopEnemy*> stores the four action skill ids after the graphic columns.
   const ENEMY_ACTION_SKILL_SLOTS = [0, 1, 2, 3];
   // A conditional state is listed once and the line breaks every third entry.
@@ -1942,11 +1941,9 @@ abNomal_Clear = function (
 
   // Clones the database enemy described by a <PopEnemy*> row so the glossary can
   // override its name, graphic and actions without touching the real entry.
-  function cloneGlossaryEnemy(enemyInfo, cloneIndex, dataEnemies) {
+  function cloneGlossaryEnemy(enemyInfo, dataEnemies) {
     const enemyId = Number(enemyInfo[0]);
-    const cloneId = ENEMY_CLONE_BASE_ID + cloneIndex;
-    dataEnemies[cloneId] = Object.assign({}, dataEnemies[enemyId]);
-    const clonedEnemy = dataEnemies[cloneId];
+    const clonedEnemy = copyEnemySpawnData(dataEnemies[enemyId]);
     clonedEnemy.name = enemyInfo[1];
     clonedEnemy.battlerName = enemyInfo[2];
     clonedEnemy.battlerHue = Number(enemyInfo[3]);
@@ -2053,8 +2050,10 @@ abNomal_Clear = function (
     const processedText = [];
     const processedStateNames = new Set();
 
-    enemyPopArray.forEach((enemyInfo, cloneIndex) => {
-      const clonedEnemy = cloneGlossaryEnemy(enemyInfo, cloneIndex, dataEnemies);
+    const clonedEnemies = enemyPopArray.map((enemyInfo) =>
+      cloneGlossaryEnemy(enemyInfo, dataEnemies)
+    );
+    clonedEnemies.forEach((clonedEnemy) => {
       appendPassiveStateDescriptions(
         clonedEnemy,
         dataStates,
@@ -2067,14 +2066,7 @@ abNomal_Clear = function (
     processedText.push("\n");
 
     const lineCounter = { count: 0 };
-    const lastCloneId = ENEMY_CLONE_BASE_ID + enemyPopArray.length;
-    for (
-      let enemyId = ENEMY_CLONE_BASE_ID;
-      enemyId < lastCloneId;
-      enemyId++
-    ) {
-      const enemy = dataEnemies[enemyId];
-      if (!enemy) continue;
+    clonedEnemies.forEach((enemy) => {
       appendMatchingConditionalStates(
         processedText,
         processedStateNames,
@@ -2082,7 +2074,7 @@ abNomal_Clear = function (
         dataStates,
         lineCounter
       );
-    }
+    });
 
     return processedText.join("");
   }
@@ -4423,7 +4415,7 @@ item_gacha = function () {
     actor.removeState(RARITY_DOWN_STATE_ID);
     const stateRemoveMessage = `${actorName}の\x1bI[${stateData.iconIndex}]${stateData.name}が解除された！`;
     CommonPopupManager.showInfo({}, stateRemoveMessage, null);
-    actor.changeExp(equipData[CONFISCATED_EXP_RECORD] + actor.currentExp(), false);
+    actor.changeExp(equipData[CONFISCATED_EXP_RECORD], false);
 
     if (equipData[CONFISCATED_SUBCLASS_RECORD] >= 1) {
       restoreConfiscatedSubclass(
@@ -5264,9 +5256,7 @@ map_centerDispray = function (pictureId, mapTitleText) {
       return;
     }
     valueHeroineCoice = collectPartyHeroineIds();
-    if (valueHeroineCoice.length >= 2) {
-      $gameSwitches.setValue(targetVarId, true);
-    }
+    $gameSwitches.setValue(targetVarId, valueHeroineCoice.length >= 2);
   };
 
   //初期解説コモン+tips選択肢作成

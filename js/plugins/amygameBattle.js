@@ -2528,9 +2528,10 @@ function pacondProcessDamageResistanceForGuardians(user) {
     if (user.isLearnedSkill(skillId)) damageRate += 10;
   }
 
+  const stateRate = 1 + damageRate / 100;
   const actorTraits = user.actor().traits;
-  actorTraits.push({ code: 13, dataId: 62, value: 1 + damageRate });
-  actorTraits.push({ code: 13, dataId: 63, value: 1 + damageRate });
+  actorTraits.push({ code: 13, dataId: 62, value: stateRate });
+  actorTraits.push({ code: 13, dataId: 63, value: stateRate });
 }
 
 function pacondDisplayPassiveMessages(user, messages, count) {
