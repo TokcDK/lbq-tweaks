@@ -1067,20 +1067,17 @@ function moveStatusTwoMemberPictures() {
   }
 }
 
-// 3 人以上の時は全部を縮小して並べる。
+// 3 人以上の時は全部を縮小して並べる。movePicture を使うのは、表示直後の
+// movePicture(0,0,100%,20 フレーム)が残っているため、現在値だけ書き換えると
+// Game_Picture.updateMove に元の位置へ引き戻されるから。
 function layoutStatusMultiMemberPictures(pictureCounter) {
   for (let memberIndex = 0; memberIndex < pictureCounter; memberIndex++) {
     const firstPictureId = STATUS_PICTURE_ID_BASE + 1 + memberIndex * 2;
     const gridX = (memberIndex % 3) * 256;
     const gridY = Math.floor(memberIndex / 3) * 384;
     for (let pictureId = firstPictureId; pictureId <= firstPictureId + 1; pictureId++) {
-      const picture = $gameScreen.picture(pictureId);
-      if (!picture) continue;
-
-      picture._scaleX = STATUS_MULTI_MEMBER_SCALE;
-      picture._scaleY = STATUS_MULTI_MEMBER_SCALE;
-      picture._x = gridX;
-      picture._y = gridY;
+      $gameScreen.movePicture(pictureId, 0, gridX, gridY,
+        STATUS_MULTI_MEMBER_SCALE, STATUS_MULTI_MEMBER_SCALE, 255, 0, STATUS_PICTURE_FADE_FRAMES);
     }
   }
 }

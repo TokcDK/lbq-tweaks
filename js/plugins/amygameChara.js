@@ -903,7 +903,7 @@ function applyNpcBloodBody(event) {
   const bloodAngle = NPC_BLOOD_ANGLES[getRandomIndex(NPC_BLOOD_ANGLES.length)];
   event.setAngle(bloodAngle);
   event.setDirection(8);
-  $gameMap.spawnEvent(NPC_BLOOD_SPAWN_EVENT_ID, event.x(), event.y(), true);
+  $gameMap.spawnEvent(NPC_BLOOD_SPAWN_EVENT_ID, event.x, event.y, true);
   const bloodEventId = $gameMap.getLastSpawnEventId();
   const bloodEvent = bloodEventId ? $gameMap.event(bloodEventId) : null;
   if (!bloodEvent) return;
@@ -972,7 +972,7 @@ function applyNpcSceneIndicator(event, meta) {
   }
   let isHidden = incidenceSwitchId <= 1 || $gameSwitches.value(incidenceSwitchId);
   if (Number(sceneValues[1]) == 1 && $gameSwitches.value(completionSwitchId)) isHidden = false;
-  if (isHidden) return true;
+  if (!isHidden) return true;
 
   const indicatorIconKind = Number(sceneValues[2]);
   const indicatorIcon = indicatorIconKind == -1 ? null : (NPC_SCENE_INDICATORS[indicatorIconKind] || NPC_SCENE_DEFAULT_INDICATOR);
@@ -1463,7 +1463,7 @@ function takeRandomOffset(availableOffsets) {
 function placePartyCharaAroundPlayer(actorId, availableOffsets) {
   if (availableOffsets.length < 1) return;
   const positionOffset = takeRandomOffset(availableOffsets);
-  event_respawnSetA(actorId, $gamePlayer.x() + positionOffset[0], $gamePlayer.y() + positionOffset[1], 0, 0);
+  event_respawnSetA(actorId, $gamePlayer.x + positionOffset[0], $gamePlayer.y + positionOffset[1], 0, 0);
 }
 // Tries up to 11 times to find a terrain tag 1 tile around the leader event.
 function placePartyCharaAroundLeader(actorId, leaderActorId, slotEventIds, availableOffsets) {
@@ -1472,8 +1472,8 @@ function placePartyCharaAroundLeader(actorId, leaderActorId, slotEventIds, avail
     const leaderEvent = $gameMap.event(slotEventIds[leaderActorId]);
     if (!leaderEvent) return;
     const positionOffset = takeRandomOffset(availableOffsets);
-    const targetX = leaderEvent.x() + positionOffset[0];
-    const targetY = leaderEvent.y() + positionOffset[1];
+    const targetX = leaderEvent.x + positionOffset[0];
+    const targetY = leaderEvent.y + positionOffset[1];
     if ($gameMap.terrainTag(targetX, targetY) != 1) continue;
     event_respawnSetA(actorId, targetX, targetY, 0, 0);
     return;

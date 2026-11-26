@@ -2520,6 +2520,9 @@ function pacondBuildAddPowerMessage(skillName, powerValue) {
 }
 
 function pacondProcessDamageResistanceForGuardians(user) {
+  // Display-only mode (switch 375) must not touch real traits; traits are not
+  // reset in that mode, so pushes would accumulate on every refresh.
+  if ($gameSwitches.value(375)) return;
   if (!user.isLearnedSkill(61)) return;
 
   // Guardian skills 62..70 each add another 10% on top of the base 10%.
